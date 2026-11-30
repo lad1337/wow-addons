@@ -8,7 +8,8 @@
 ## Git (always)
 - **This AddOns folder is a git repo** (branch `main`) with an allowlist `.gitignore`: `/*` is ignored and only our files are un-ignored (`!/CombatFrames/` etc., plus `CLAUDE.md`, `CUSTOM_ADDONS.md`, `.gitignore`, `.gitattributes`). Third-party addons are never tracked.
 - **Always use git for custom-addon work:** check `git status` before starting, and commit each finished change (one logical change per commit, message says what and why). Never leave work uncommitted at the end of a task.
-- git is not on PATH; use GitHub Desktop's bundled one: `C:\Users\lad1337\AppData\Local\GitHubDesktop\app-<version>\resources\app\git\cmd\git.exe` (version folder changes on updates — glob `app-*`, take the newest).
+- Use Git for Windows (`C:\Program Files\Git\cmd\git.exe`, on PATH; signed in to GitHub via Git Credential Manager). If a shell doesn't find `git`, refresh PATH from the Machine/User environment first.
+- Remote: `origin` = https://github.com/lad1337/wow-addons (private). Push `main` after committing.
 - New custom addon: create its folder here, add `!/<Name>/` to `.gitignore`, add it to this table and `CUSTOM_ADDONS.md`, commit. If a new folder doesn't show up in `git status`, the allowlist line is missing.
 
 ## Our custom (home-made) addons
