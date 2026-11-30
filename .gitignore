@@ -5,6 +5,10 @@
 !/CLAUDE.md
 !/README.md
 !/docs/
+# project skills only (not local settings)
+!/.claude/
+/.claude/*
+!/.claude/skills/
 
 # --- our custom addons (keep in sync with README.md) ---
 !/CombatFrames/
