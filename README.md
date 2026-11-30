@@ -46,7 +46,8 @@ front and makes Enter talk in party/raid chat. Can keep the tab after you leave.
 <td>
 <b>Health Bar Text Forever (Combat fork)</b> · <code>HealthBarTextForever_Combat</code><br>
 Health and power text on the player, pet and target frames (value, percent, short or both) – this fork
-shows it <i>only in combat</i>, keeping the frames clean otherwise.<br>
+shows it <i>only in combat</i>, keeping the frames clean otherwise.
+Fork of <a href="https://github.com/Pirson-s-Addons/HealthBarTextForever">HealthBarTextForever</a> by Pirson's Addons.<br>
 <sub>Setup: its own options panel in Settings</sub>
 </td>
 </tr>
