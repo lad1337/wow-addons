@@ -1,0 +1,13 @@
+# This folder is mostly third-party addons. Track ONLY our own (allowlist).
+/*
+!/.gitignore
+!/.gitattributes
+!/CLAUDE.md
+!/CUSTOM_ADDONS.md
+
+# --- our custom addons (keep in sync with CUSTOM_ADDONS.md) ---
+!/CombatFrames/
+!/QuestieSmartTracker/
+!/QuestiePvPHide/
+!/PartyChatTab/
+!/HealthBarTextForever_Combat/

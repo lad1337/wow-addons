@@ -1,15 +1,10 @@
 # Custom addons
 
-Home-made addons for WoW Forever (Interface 16001). They live here, outside
-`Interface\AddOns`, so addon managers/updates never overwrite them.
+Home-made addons for WoW Forever (Interface 16001). They sit in `Interface\AddOns`
+next to the third-party ones and are the only folders tracked by the git repo there
+(allowlist in `.gitignore`), so an update that clobbers one can be undone with git.
 
-**To enable one:** copy (or junction) its folder into `_forever_\Interface\AddOns`, then `/reload` (enough on this client, even for new folders).
-**To disable:** remove it from `Interface\AddOns` again; this folder stays the source of truth.
-
-```powershell
-# example: link one back in without copying
-cmd /c mklink /J "C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\CombatFrames" "C:\Program Files (x86)\World of Warcraft\_forever_\CustomAddOns\CombatFrames"
-```
+To disable one temporarily, use the in-game AddOns list rather than moving folders.
 
 | Addon | What it does | Slash / options | Depends on |
 |---|---|---|---|
