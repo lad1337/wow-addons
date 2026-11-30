@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: PvP Hide
+## IconTexture: Interface\AddOns\QuestiePvPHide\img\icon
+## Notes: Hides the Questie tracker and other chosen frames during PvP combat only. /pvphide to configure.
+## Version: 1.2
+## SavedVariables: QuestiePvPHideDB
+## OptionalDeps: Questie, Bartender4
+## AddonCompartmentFunc: QuestiePvPHide_OnAddonCompartmentClick
+
+QuestiePvPHide.lua
+Options.lua

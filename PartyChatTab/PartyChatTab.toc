@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Party Chat Tab
+## Notes: Opens a "Party" chat tab with only group chat and loot when you join a group and switches chat to party. /partytab for options.
+## Version: 1.1
+## SavedVariables: PartyChatTabDB
+
+PartyChatTab.lua

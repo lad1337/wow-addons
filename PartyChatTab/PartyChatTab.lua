@@ -1,0 +1,206 @@
+-- Party Chat Tab: while you're in a group, a chat tab that shows only group
+-- chat (party, raid, instance) and loot. It opens when you join a group, comes
+-- to the front with Enter set to party chat, and (optionally) stays after you leave.
+--
+-- /partytab           show the settings
+-- /partytab money     toggle gold drops in the tab
+-- /partytab raid      toggle also opening it in raids
+-- /partytab keep      toggle keeping the tab after leaving the group
+-- /partytab switch    toggle switching to the tab + group chat on join
+-- /partytab name X    rename the tab (default "Party")
+
+local ADDON_NAME = ...
+
+local GROUP_CHAT = {
+    "PARTY", "PARTY_LEADER",
+    "RAID", "RAID_LEADER", "RAID_WARNING",
+    "INSTANCE_CHAT", "INSTANCE_CHAT_LEADER",
+}
+local LOOT = { "LOOT" }
+local MONEY = { "MONEY" }
+
+local db
+
+-- The chat API moved between client versions: use whichever form exists
+local function AddGroup(frame, group)
+    if ChatFrame_AddMessageGroup then ChatFrame_AddMessageGroup(frame, group)
+    elseif frame.AddMessageGroup then frame:AddMessageGroup(group) end
+end
+
+local function ClearGroupsAndChannels(frame)
+    if ChatFrame_RemoveAllMessageGroups then ChatFrame_RemoveAllMessageGroups(frame)
+    elseif frame.RemoveAllMessageGroups then frame:RemoveAllMessageGroups()
+    elseif frame.messageTypeList then
+        for _, group in pairs(CopyTable(frame.messageTypeList)) do
+            if ChatFrame_RemoveMessageGroup then ChatFrame_RemoveMessageGroup(frame, group)
+            elseif frame.RemoveMessageGroup then frame:RemoveMessageGroup(group) end
+        end
+    end
+    if ChatFrame_RemoveAllChannels then ChatFrame_RemoveAllChannels(frame)
+    elseif frame.RemoveAllChannels then frame:RemoveAllChannels() end
+end
+
+local function WindowInfo(i)
+    if FCF_GetChatWindowInfo then return FCF_GetChatWindowInfo(i) end
+    return GetChatWindowInfo(i)
+end
+
+-- Our tab, if it is open (chat windows are remembered across sessions)
+local function FindTab()
+    for i = 1, (NUM_CHAT_WINDOWS or 10) do
+        local name, _, _, _, _, _, shown, _, docked = WindowInfo(i)
+        local frame = _G["ChatFrame" .. i]
+        if name == db.name and frame and (shown or docked or frame.isDocked) then
+            return frame
+        end
+    end
+end
+
+local function Configure(frame)
+    ClearGroupsAndChannels(frame)
+    for _, group in ipairs(GROUP_CHAT) do AddGroup(frame, group) end
+    for _, group in ipairs(LOOT) do AddGroup(frame, group) end
+    if db.money then
+        for _, group in ipairs(MONEY) do AddGroup(frame, group) end
+    end
+end
+
+local function Open()
+    local frame = FindTab()
+    if not frame then
+        frame = FCF_OpenNewWindow(db.name)
+        frame = frame or FindTab()
+        if not frame then return end -- all chat windows in use: the client says so itself
+    end
+    Configure(frame)
+end
+
+local function Close()
+    local frame = FindTab()
+    -- never close the main chat window, whatever it's called
+    if frame and frame ~= DEFAULT_CHAT_FRAME and frame ~= ChatFrame1 then
+        FCF_Close(frame)
+    end
+end
+
+local function WantTab()
+    if not IsInGroup() then return false end
+    if IsInRaid() and not db.raid then return false end
+    return true
+end
+
+-- The chat type that reaches the whole group right now
+local function GroupChatType()
+    if LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
+        and not IsInGroup(LE_PARTY_CATEGORY_HOME) then
+        return "INSTANCE_CHAT"
+    end
+    if IsInRaid() then return "RAID" end
+    return "PARTY"
+end
+
+local function EditBoxOf(frame)
+    if not frame then return end
+    return frame.editBox or _G[(frame:GetName() or "") .. "EditBox"]
+end
+
+local function SetChatType(editBox, chatType)
+    if not editBox then return end
+    editBox:SetAttribute("chatType", chatType)
+    if editBox:IsShown() and ChatEdit_UpdateHeader then ChatEdit_UpdateHeader(editBox) end
+end
+
+-- Bring our tab to the front and make Enter talk to the group
+local function SwitchToGroup()
+    local frame = FindTab()
+    if frame then
+        if frame.isDocked and FCF_SelectDockFrame then
+            FCF_SelectDockFrame(frame)
+        elseif not frame:IsShown() then
+            frame:Show()
+        end
+    end
+    local chatType = GroupChatType()
+    SetChatType(EditBoxOf(frame), chatType)
+    SetChatType(EditBoxOf(DEFAULT_CHAT_FRAME), chatType)
+end
+
+local wasGrouped = false
+
+local function Update()
+    local grouped = WantTab()
+    if grouped then
+        Open()
+        if not wasGrouped and db.switch then SwitchToGroup() end
+    elseif not db.keep then
+        Close()
+    end
+    wasGrouped = grouped
+end
+
+local function Print(msg)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffParty Chat Tab:|r " .. msg)
+end
+
+local function OnOff(v) return v and "|cff00ff00on|r" or "|cffff5555off|r" end
+
+SLASH_PARTYCHATTAB1 = "/partytab"
+SlashCmdList.PARTYCHATTAB = function(msg)
+    local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+    cmd = cmd:lower()
+    if cmd == "money" then
+        db.money = not db.money
+        Print("gold drops " .. OnOff(db.money))
+        local frame = FindTab()
+        if frame then Configure(frame) end
+    elseif cmd == "raid" then
+        db.raid = not db.raid
+        Print("open in raids " .. OnOff(db.raid))
+        Update()
+    elseif cmd == "keep" then
+        db.keep = not db.keep
+        Print("keep tab after leaving the group " .. OnOff(db.keep))
+        Update()
+    elseif cmd == "switch" then
+        db.switch = not db.switch
+        Print("switch to group chat on join " .. OnOff(db.switch))
+    elseif cmd == "name" and rest ~= "" then
+        Close()
+        db.name = rest
+        Print("tab name is now \"" .. rest .. "\"")
+        Update()
+    else
+        Print("tab \"" .. db.name .. "\", gold drops " .. OnOff(db.money) .. ", open in raids " .. OnOff(db.raid)
+            .. ", keep tab " .. OnOff(db.keep) .. ", switch on join " .. OnOff(db.switch))
+        Print("/partytab money | raid | keep | switch | name <tab name>")
+    end
+end
+
+local pending = false
+local events = CreateFrame("Frame")
+events:SetScript("OnEvent", function(self, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 ~= ADDON_NAME then return end
+        PartyChatTabDB = PartyChatTabDB or {}
+        db = PartyChatTabDB
+        if db.money == nil then db.money = true end
+        if db.raid == nil then db.raid = true end
+        if db.keep == nil then db.keep = true end
+        if db.switch == nil then db.switch = true end
+        db.name = db.name or "Party"
+        self:UnregisterEvent("ADDON_LOADED")
+        return
+    end
+    if not db then return end
+    -- GROUP_ROSTER_UPDATE comes in bursts, and chat windows are restored a
+    -- moment after login: handle it once, shortly after
+    if pending then return end
+    pending = true
+    C_Timer.After(1, function()
+        pending = false
+        Update()
+    end)
+end)
+events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("GROUP_ROSTER_UPDATE")

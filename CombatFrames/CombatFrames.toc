@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Combat Frames
+## Notes: Slides your player, target and focus frames to a combat layout when a fight starts, and back afterwards. /combatframes to set it up.
+## Version: 1.0
+## IconTexture: Interface\AddOns\CombatFrames\img\icon
+## SavedVariables: CombatFramesDB
+## AddonCompartmentFunc: CombatFrames_OnAddonCompartmentClick
+
+Core.lua
+Options.lua

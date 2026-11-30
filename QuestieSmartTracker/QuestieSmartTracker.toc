@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Questie Smart Tracker
+## Notes: Splits Questie's tracker into your own sections (turn in, this zone, other zones...) with rules and sorting by distance or zone. /smarttracker
+## Version: 2.1
+## IconTexture: Interface\AddOns\QuestieSmartTracker\img\icon
+## Dependencies: Questie
+## SavedVariables: QuestieSmartTrackerDB
+## AddonCompartmentFunc: QuestieSmartTracker_OnAddonCompartmentClick
+
+QuestieSmartTracker.lua
+Options.lua
