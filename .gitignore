@@ -3,9 +3,10 @@
 !/.gitignore
 !/.gitattributes
 !/CLAUDE.md
-!/CUSTOM_ADDONS.md
+!/README.md
+!/docs/
 
-# --- our custom addons (keep in sync with CUSTOM_ADDONS.md) ---
+# --- our custom addons (keep in sync with README.md) ---
 !/CombatFrames/
 !/QuestieSmartTracker/
 !/QuestiePvPHide/

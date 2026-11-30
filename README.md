@@ -1,0 +1,66 @@
+# WoW Forever – home-made addons
+
+Small addons for **WoW Forever** (Interface 16001). They sit in `Interface\AddOns` next to the
+third-party addons; this repo tracks only these folders.
+
+<table>
+<tr>
+<td width="80" align="center"><img src="docs/icons/CombatFrames.png" width="64" alt=""></td>
+<td>
+<b>Combat Frames</b> · <code>CombatFrames</code><br>
+When a fight starts, your player, target and focus frames slide into a combat layout you set up, and
+slide back when it ends. Works with BetterBlizzFrames / Edit Mode scaling.<br>
+<sub>Setup: <code>/combatframes</code> or Settings → Combat Frames</sub>
+</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/icons/QuestieSmartTracker.png" width="64" alt=""></td>
+<td>
+<b>Questie Smart Tracker</b> · <code>QuestieSmartTracker</code><br>
+Makes Questie's quest tracker smarter: quests are split into your own sections (ready to turn in,
+this zone, other zones, …) using rules, and sorted by distance to the <i>next</i> objective or by zone.
+Sections and rules are set up with drag and drop.<br>
+<sub>Setup: <code>/smarttracker</code> · <code>/qst on|off|why</code> · needs Questie</sub>
+</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/icons/QuestiePvPHide.png" width="64" alt=""></td>
+<td>
+<b>PvP Hide</b> · <code>QuestiePvPHide</code><br>
+Hides the Questie tracker – and any other frames you pick, Bartender4 bars included – while you're in
+PvP combat, and brings them back afterwards.<br>
+<sub>Setup: <code>/pvphide</code> or Settings → PvP Hide · needs Questie</sub>
+</td>
+</tr>
+<tr>
+<td align="center">💬</td>
+<td>
+<b>Party Chat Tab</b> · <code>PartyChatTab</code><br>
+When you join a group, opens a "Party" chat tab that shows only group chat and loot, brings it to the
+front and makes Enter talk in party/raid chat. Can keep the tab after you leave.<br>
+<sub>Setup: <code>/partytab</code> (<code>money</code>, <code>raid</code>, <code>keep</code>, <code>switch</code>, <code>instance</code>, <code>name</code>)</sub>
+</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/icons/HealthBarTextForever_Combat.png" width="64" alt=""></td>
+<td>
+<b>Health Bar Text Forever (Combat fork)</b> · <code>HealthBarTextForever_Combat</code><br>
+Health and power text on the player, pet and target frames (value, percent, short or both) – this fork
+shows it <i>only in combat</i>, keeping the frames clean otherwise.<br>
+<sub>Setup: its own options panel in Settings</sub>
+</td>
+</tr>
+</table>
+
+## Using them
+
+- Copy an addon folder into `World of Warcraft\_forever_\Interface\AddOns` (or clone this repo there),
+  then `/reload` in game.
+- Turn one off in the in-game AddOns list rather than deleting its folder.
+
+## Notes for development
+
+- Each addon has `img\icon.tga` (64px, TOC `IconTexture`) and `img\logo.tga` (128px, options panel),
+  uncompressed 32-bit TGA. The PNGs in `docs/icons` are copies for this README.
+- New addon: add its folder to the allowlist in `.gitignore` (`!/<Name>/`) and a row here.
+- More conventions are in `CLAUDE.md`.
