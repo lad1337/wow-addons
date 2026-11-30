@@ -2,7 +2,7 @@
 -- chat (party, raid, instance) and loot. It opens when you join a group, comes
 -- to the front with Enter set to party chat, and (optionally) stays after you leave.
 --
--- /partytab           show the settings
+-- /partytab           open the settings page (Options.lua)
 -- /partytab money     toggle gold drops in the tab
 -- /partytab raid      toggle also opening it in raids
 -- /partytab keep      toggle keeping the tab after leaving the group
@@ -10,7 +10,7 @@
 -- /partytab instance  toggle using /instance chat in instance groups (default off)
 -- /partytab name X    rename the tab (default "Party")
 
-local ADDON_NAME = ...
+local ADDON_NAME, ns = ...
 
 local GROUP_CHAT = {
     "PARTY", "PARTY_LEADER",
@@ -145,40 +145,65 @@ end
 
 local function OnOff(v) return v and "|cff00ff00on|r" or "|cffff5555off|r" end
 
+-- Settings shared by the slash command and the options panel (Options.lua)
+ns.OPTIONS = {
+    { key = "switch",   label = "Switch to the tab when you join a group",
+      tip = "Brings the tab to the front and sets Enter to party chat (raid chat in a raid)." },
+    { key = "keep",     label = "Keep the tab after leaving the group",
+      tip = "Off: the tab closes when you leave the group." },
+    { key = "raid",     label = "Also open it in raids" },
+    { key = "money",    label = "Show gold drops in the tab" },
+    { key = "instance", label = "Use instance chat in instance groups",
+      tip = "Dungeon finder groups: Enter talks in /instance instead of /party." },
+}
+
+function ns.Get(key) return db[key] end
+
+function ns.Set(key, value)
+    db[key] = value
+    if key == "money" then
+        local frame = FindTab()
+        if frame then Configure(frame) end
+    elseif key == "raid" or key == "keep" then
+        Update()
+    end
+end
+
+function ns.Rename(name)
+    name = name and name:match("^%s*(.-)%s*$") or ""
+    if name == "" or name == db.name then return end
+    Close()
+    db.name = name
+    Update()
+end
+
+function ns.OpenSettings()
+    if ns.category then Settings.OpenToCategory(ns.category:GetID()) end
+end
+
 SLASH_PARTYCHATTAB1 = "/partytab"
 SlashCmdList.PARTYCHATTAB = function(msg)
     local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     cmd = cmd:lower()
-    if cmd == "money" then
-        db.money = not db.money
-        Print("gold drops " .. OnOff(db.money))
-        local frame = FindTab()
-        if frame then Configure(frame) end
-    elseif cmd == "raid" then
-        db.raid = not db.raid
-        Print("open in raids " .. OnOff(db.raid))
-        Update()
-    elseif cmd == "keep" then
-        db.keep = not db.keep
-        Print("keep tab after leaving the group " .. OnOff(db.keep))
-        Update()
-    elseif cmd == "switch" then
-        db.switch = not db.switch
-        Print("switch to group chat on join " .. OnOff(db.switch))
-    elseif cmd == "instance" then
-        db.instance = not db.instance
-        Print("use instance chat in instance groups " .. OnOff(db.instance))
-    elseif cmd == "name" and rest ~= "" then
-        Close()
-        db.name = rest
-        Print("tab name is now \"" .. rest .. "\"")
-        Update()
-    else
-        Print("tab \"" .. db.name .. "\", gold drops " .. OnOff(db.money) .. ", open in raids " .. OnOff(db.raid)
-            .. ", keep tab " .. OnOff(db.keep) .. ", switch on join " .. OnOff(db.switch)
-            .. ", instance chat " .. OnOff(db.instance))
-        Print("/partytab money | raid | keep | switch | instance | name <tab name>")
+    for _, opt in ipairs(ns.OPTIONS) do
+        if cmd == opt.key then
+            ns.Set(opt.key, not db[opt.key])
+            Print(opt.label:lower() .. ": " .. OnOff(db[opt.key]))
+            return
+        end
     end
+    if cmd == "name" and rest ~= "" then
+        ns.Rename(rest)
+        Print("tab name is now \"" .. db.name .. "\"")
+    elseif cmd == "" then
+        ns.OpenSettings()
+    else
+        Print("/partytab (settings) | switch | keep | raid | money | instance | name <tab name>")
+    end
+end
+
+function PartyChatTab_OnAddonCompartmentClick()
+    ns.OpenSettings()
 end
 
 local pending = false
@@ -194,6 +219,7 @@ events:SetScript("OnEvent", function(self, event, arg1)
         if db.switch == nil then db.switch = true end
         if db.instance == nil then db.instance = false end
         db.name = db.name or "Party"
+        ns.CreateOptions()
         self:UnregisterEvent("ADDON_LOADED")
         return
     end
