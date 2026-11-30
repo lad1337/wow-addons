@@ -7,6 +7,7 @@
 -- /partytab raid      toggle also opening it in raids
 -- /partytab keep      toggle keeping the tab after leaving the group
 -- /partytab switch    toggle switching to the tab + group chat on join
+-- /partytab instance  toggle using /instance chat in instance groups (default off)
 -- /partytab name X    rename the tab (default "Party")
 
 local ADDON_NAME = ...
@@ -89,9 +90,9 @@ local function WantTab()
     return true
 end
 
--- The chat type that reaches the whole group right now
+-- The chat type to switch to on join (instance chat only if enabled)
 local function GroupChatType()
-    if LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
+    if db.instance and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
         and not IsInGroup(LE_PARTY_CATEGORY_HOME) then
         return "INSTANCE_CHAT"
     end
@@ -164,6 +165,9 @@ SlashCmdList.PARTYCHATTAB = function(msg)
     elseif cmd == "switch" then
         db.switch = not db.switch
         Print("switch to group chat on join " .. OnOff(db.switch))
+    elseif cmd == "instance" then
+        db.instance = not db.instance
+        Print("use instance chat in instance groups " .. OnOff(db.instance))
     elseif cmd == "name" and rest ~= "" then
         Close()
         db.name = rest
@@ -171,8 +175,9 @@ SlashCmdList.PARTYCHATTAB = function(msg)
         Update()
     else
         Print("tab \"" .. db.name .. "\", gold drops " .. OnOff(db.money) .. ", open in raids " .. OnOff(db.raid)
-            .. ", keep tab " .. OnOff(db.keep) .. ", switch on join " .. OnOff(db.switch))
-        Print("/partytab money | raid | keep | switch | name <tab name>")
+            .. ", keep tab " .. OnOff(db.keep) .. ", switch on join " .. OnOff(db.switch)
+            .. ", instance chat " .. OnOff(db.instance))
+        Print("/partytab money | raid | keep | switch | instance | name <tab name>")
     end
 end
 
@@ -187,6 +192,7 @@ events:SetScript("OnEvent", function(self, event, arg1)
         if db.raid == nil then db.raid = true end
         if db.keep == nil then db.keep = true end
         if db.switch == nil then db.switch = true end
+        if db.instance == nil then db.instance = false end
         db.name = db.name or "Party"
         self:UnregisterEvent("ADDON_LOADED")
         return
