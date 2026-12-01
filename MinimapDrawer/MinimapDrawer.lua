@@ -220,7 +220,9 @@ local function CreateDrawer()
     drawer:SetScript("OnShow", function() away = 0 end)
     drawer:SetScript("OnUpdate", function(self, elapsed)
         if not db.closeOnLeave then return end
-        if MouseIsOver(self) or MouseIsOver(toggle) then
+        -- frame:IsMouseOver(), not the global MouseIsOver(): that one errors on this client
+        local ok, over = pcall(function() return self:IsMouseOver() or toggle:IsMouseOver() end)
+        if not ok or over then
             away = 0
         else
             away = away + elapsed
