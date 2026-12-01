@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Party Chat Tab
 ## Notes: Opens a "Party" chat tab with only group chat and loot when you join a group and switches chat to party. /partytab for settings.
-## Version: 1.2
+## Version: 1.3
 ## IconTexture: Interface\AddOns\PartyChatTab\img\icon
 ## SavedVariables: PartyChatTabDB
 ## AddonCompartmentFunc: PartyChatTab_OnAddonCompartmentClick

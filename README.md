@@ -37,8 +37,9 @@ PvP combat, and brings them back afterwards.<br>
 <td>
 <b>Party Chat Tab</b> · <code>PartyChatTab</code><br>
 When you join a group, opens a "Party" chat tab that shows only group chat and loot, brings it to the
-front and makes Enter talk in party/raid chat. Can keep the tab after you leave.<br>
-<sub>Setup: <code>/partytab</code> or Settings → Party Chat · toggles from chat: <code>/partytab switch|keep|raid|money|instance</code>, <code>/partytab name &lt;tab name&gt;</code></sub>
+front and makes Enter talk in party/raid chat. Can keep the tab after you leave; when you leave, switches
+back to a tab you pick (General by default) and Enter back to /say.<br>
+<sub>Setup: <code>/partytab</code> or Settings → Party Chat · toggles from chat: <code>/partytab switch|keep|raid|money|instance</code>, <code>/partytab name &lt;tab name&gt;</code>, <code>/partytab leave [tab name]</code></sub>
 </td>
 </tr>
 <tr>

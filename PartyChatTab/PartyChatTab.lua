@@ -9,6 +9,8 @@
 -- /partytab switch    toggle switching to the tab + group chat on join
 -- /partytab instance  toggle using /instance chat in instance groups (default off)
 -- /partytab name X    rename the tab (default "Party")
+-- /partytab leave X   on leaving the group, switch to chat tab X (default "General");
+--                     /partytab leave alone turns that off
 
 local ADDON_NAME, ns = ...
 
@@ -126,7 +128,52 @@ local function SwitchToGroup()
     SetChatType(EditBoxOf(DEFAULT_CHAT_FRAME), chatType)
 end
 
+-- Names of the open chat tabs, in window order (for the leave-tab picker)
+function ns.TabNames()
+    local names = {}
+    for i = 1, (NUM_CHAT_WINDOWS or 10) do
+        local name, _, _, _, _, _, shown, _, docked = WindowInfo(i)
+        local frame = _G["ChatFrame" .. i]
+        if name and name ~= "" and frame and (shown or docked or frame.isDocked) then
+            names[#names + 1] = name
+        end
+    end
+    return names
+end
+
+local function FindTabByName(tabName)
+    for i = 1, (NUM_CHAT_WINDOWS or 10) do
+        local name, _, _, _, _, _, shown, _, docked = WindowInfo(i)
+        local frame = _G["ChatFrame" .. i]
+        if name == tabName and frame and (shown or docked or frame.isDocked) then
+            return frame
+        end
+    end
+end
+
+local GROUP_TYPES = {
+    PARTY = true, RAID = true, RAID_WARNING = true, INSTANCE_CHAT = true,
+}
+
+-- After leaving: bring the chosen tab to the front and stop Enter talking to
+-- a group that no longer exists
+local function SwitchAway()
+    local frame = FindTabByName(db.leaveTab) or DEFAULT_CHAT_FRAME
+    if frame.isDocked and FCF_SelectDockFrame then
+        FCF_SelectDockFrame(frame)
+    elseif not frame:IsShown() then
+        frame:Show()
+    end
+    for _, f in ipairs({ frame, DEFAULT_CHAT_FRAME }) do
+        local editBox = EditBoxOf(f)
+        if editBox and GROUP_TYPES[editBox:GetAttribute("chatType")] then
+            SetChatType(editBox, "SAY")
+        end
+    end
+end
+
 local wasGrouped = false
+local wasInGroup = false
 
 local function Update()
     local grouped = WantTab()
@@ -137,6 +184,9 @@ local function Update()
         Close()
     end
     wasGrouped = grouped
+    local inGroup = IsInGroup()
+    if wasInGroup and not inGroup and db.leaveTab ~= "" then SwitchAway() end
+    wasInGroup = inGroup
 end
 
 local function Print(msg)
@@ -195,10 +245,17 @@ SlashCmdList.PARTYCHATTAB = function(msg)
     if cmd == "name" and rest ~= "" then
         ns.Rename(rest)
         Print("tab name is now \"" .. db.name .. "\"")
+    elseif cmd == "leave" then
+        db.leaveTab = rest
+        if rest == "" then
+            Print("switch tab on leaving the group: " .. OnOff(false))
+        else
+            Print("on leaving the group, switch to \"" .. rest .. "\"")
+        end
     elseif cmd == "" then
         ns.OpenSettings()
     else
-        Print("/partytab (settings) | switch | keep | raid | money | instance | name <tab name>")
+        Print("/partytab (settings) | switch | keep | raid | money | instance | name <tab name> | leave [tab name]")
     end
 end
 
@@ -219,6 +276,7 @@ events:SetScript("OnEvent", function(self, event, arg1)
         if db.switch == nil then db.switch = true end
         if db.instance == nil then db.instance = false end
         db.name = db.name or "Party"
+        db.leaveTab = db.leaveTab or "General"
         ns.CreateOptions()
         self:UnregisterEvent("ADDON_LOADED")
         return

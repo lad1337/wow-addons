@@ -69,8 +69,41 @@ local function CreatePanel()
     AddTooltip(name, "Renames the chat tab. Press Enter to apply.")
     refreshers[#refreshers + 1] = function() name:SetText(ns.Get("name")) end
 
+    -- Tab to switch to after leaving the group (lists the open chat tabs)
+    y = y - 36
+    Label(x, y, "On leave")
+    local NONE = "(don't switch)"
+    local leave = CreateFrame("Frame", "PartyChatTab_LeaveTab", panel, "UIDropDownMenuTemplate")
+    leave:SetPoint("TOPLEFT", x + 62, y + 8)
+    UIDropDownMenu_SetWidth(leave, 140)
+    local function LeaveText()
+        local v = ns.Get("leaveTab")
+        return (v == nil or v == "") and NONE or v
+    end
+    UIDropDownMenu_Initialize(leave, function()
+        local current = ns.Get("leaveTab") or ""
+        local choices = ns.TabNames()
+        local listed = false
+        for _, n in ipairs(choices) do if n == current then listed = true end end
+        -- keep a saved choice selectable even if that tab isn't open right now
+        if current ~= "" and not listed then table.insert(choices, 1, current) end
+        table.insert(choices, 1, "")
+        for _, value in ipairs(choices) do
+            local info = UIDropDownMenu_CreateInfo()
+            info.text = value == "" and NONE or value
+            info.checked = value == current
+            info.func = function()
+                ns.Set("leaveTab", value)
+                UIDropDownMenu_SetText(leave, LeaveText())
+            end
+            UIDropDownMenu_AddButton(info)
+        end
+    end)
+    AddTooltip(leave, "When you leave the group, bring this chat tab to the front and set Enter back to /say.")
+    refreshers[#refreshers + 1] = function() UIDropDownMenu_SetText(leave, LeaveText()) end
+
     y = y - 40
-    Label(x, y, "Tip: /partytab opens this page; /partytab keep, switch, raid, money, instance toggle from chat.",
+    Label(x, y, "Tip: /partytab opens this page; /partytab keep, switch, raid, money, instance toggle from chat; /partytab leave <tab>.",
         "GameFontHighlightSmall")
 
     panel:SetScript("OnShow", function()
