@@ -1,10 +1,16 @@
 ## Interface: 16001
 ## Title: Minimap Drawer
 ## Notes: Collects the addon buttons around the minimap into a drawer that opens from its own minimap button. /drawer for settings.
-## Version: 1.4
+## Version: 1.5
 ## IconTexture: Interface\AddOns\MinimapDrawer\img\icon
 ## SavedVariables: MinimapDrawerDB
 ## AddonCompartmentFunc: MinimapDrawer_OnAddonCompartmentClick
+## OptionalDeps: LibStub, CallbackHandler-1.0, LibDataBroker-1.1, LibDBIcon-1.0
+
+libs\LibStub.lua
+libs\CallbackHandler-1.0.lua
+libs\LibDataBroker-1.1.lua
+libs\LibDBIcon-1.0.lua
 
 MinimapDrawer.lua
 Options.lua

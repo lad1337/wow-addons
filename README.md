@@ -68,7 +68,7 @@ battleground) are switched off while it's on.<br>
 <b>Minimap Drawer</b> · <code>MinimapDrawer</code><br>
 Collects the addon buttons around the minimap into a drawer that opens when you click its own minimap
 button. Pick which buttons stay on the minimap instead and drag them into the order you want; new addons' buttons are collected automatically
-(can be turned off). No background by default (optional background and border). The drawer button can be dragged around the minimap (round or square) and hides like your other buttons (works with
+(can be turned off). No background by default (optional background and border). The drawer button is a normal LibDBIcon minimap button, so it sits, looks and hides like your other buttons (works with
 Leatrix Plus).<br>
 <sub>Setup: <code>/drawer</code>, right-click the drawer button or Settings → Minimap Drawer · <code>/drawer open|scan|reset</code></sub>
 </td>
