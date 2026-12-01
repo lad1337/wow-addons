@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Details Group Reset
+## Notes: Resets the Details! damage meter only when you join a group, and keeps its windows on the data collected since then. /detailsreset for settings.
+## Version: 1.0
+## IconTexture: Interface\AddOns\DetailsGroupReset\img\icon
+## RequiredDeps: Details
+## SavedVariables: DetailsGroupResetDB
+## AddonCompartmentFunc: DetailsGroupReset_OnAddonCompartmentClick
+
+DetailsGroupReset.lua
+Options.lua

@@ -52,6 +52,16 @@ Fork of <a href="https://github.com/Pirson-s-Addons/HealthBarTextForever">Health
 <sub>Setup: its own options panel in Settings</sub>
 </td>
 </tr>
+<tr>
+<td align="center"><img src="docs/icons/DetailsGroupReset.png" width="64" alt=""></td>
+<td>
+<b>Details Group Reset</b> · <code>DetailsGroupReset</code><br>
+The Details! damage meter starts over only when you join a group: after each fight its windows go back
+to Overall Data (everything since you joined), and Details' own overall resets (new dungeon, raid boss,
+battleground) are switched off while it's on.<br>
+<sub>Setup: <code>/detailsreset</code> or Settings → Details Reset · <code>/detailsreset now|join|overall|keep|quiet</code> · needs Details</sub>
+</td>
+</tr>
 </table>
 
 ## Using them
