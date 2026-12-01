@@ -74,7 +74,7 @@ local function CreatePanel()
     -- button list
     y = y - 40
     Label(panel, x, y, "Buttons", "GameFontNormal")
-    Label(panel, x + 70, y - 1, "ticked = in the drawer, unticked = stays on the minimap", "GameFontHighlightSmall")
+    Label(panel, x + 70, y - 1, "arrows: order · unticked: stays on the minimap", "GameFontHighlightSmall")
 
     local function SmallButton(text, dx, onClick, tip)
         local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
@@ -122,9 +122,36 @@ local function CreatePanel()
     local rows = {}
     local function GetRow(i)
         if rows[i] then return rows[i] end
+        -- up / down arrows: order in the drawer (shift-click: to the top / bottom)
+        local function Arrow(dir, dx)
+            local a = CreateFrame("Button", nil, content)
+            a:SetSize(22, 22)
+            a:SetPoint("TOPLEFT", dx, -(i - 1) * ROW - 1)
+            local tex = "Interface\\ChatFrame\\UI-ChatIcon-Scroll" .. (dir < 0 and "Up" or "Down")
+            a:SetNormalTexture(tex .. "-Up")
+            a:SetPushedTexture(tex .. "-Down")
+            a:SetDisabledTexture(tex .. "-Disabled")
+            a:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+            a:SetScript("OnClick", function()
+                local row = rows[i]
+                if IsShiftKeyDown() then
+                    ns.Move(row.name, dir < 0 and "top" or "bottom")
+                else
+                    ns.Move(row.name, dir)
+                end
+                ns.RefreshOptions()
+            end)
+            AddTooltip(a, dir < 0 and "Move up in the drawer\n|cffffd200Shift-click|r: to the top"
+                or "Move down in the drawer\n|cffffd200Shift-click|r: to the bottom")
+            return a
+        end
+        local up = Arrow(-1, 2)
+        local down = Arrow(1, 24)
+
         local r = CreateFrame("CheckButton", "MinimapDrawer_Row" .. i, content, "InterfaceOptionsCheckButtonTemplate")
-        r:SetPoint("TOPLEFT", 2, -(i - 1) * ROW)
+        r:SetPoint("TOPLEFT", 50, -(i - 1) * ROW)
         r:SetHitRectInsets(0, -300, 0, 0)
+        r.up, r.down = up, down
         r.icon = content:CreateTexture(nil, "ARTWORK")
         r.icon:SetSize(18, 18)
         r.icon:SetPoint("LEFT", r, "RIGHT", 4, 1)
@@ -149,14 +176,12 @@ local function CreatePanel()
 
     function ns.RefreshOptions()
         if not panel:IsShown() then return end
-        local names = {}
-        for name in pairs(ns.SavedNames()) do names[#names + 1] = name end
-        for name in pairs(ns.known) do
-            if ns.SavedNames()[name] == nil then names[#names + 1] = name end
-        end
-        table.sort(names, function(a, b) return ns.DisplayName(a):lower() < ns.DisplayName(b):lower() end)
+        local names = ns.OrderedNames()
         for i, name in ipairs(names) do
             local r = GetRow(i)
+            r.up:Show() r.down:Show()
+            r.up:SetEnabled(i > 1)
+            r.down:SetEnabled(i < #names)
             local btn = ns.known[name]
             r.name = name
             r:SetChecked(ns.SavedNames()[name] and true or false)
@@ -176,6 +201,7 @@ local function CreatePanel()
         end
         for i = #names + 1, #rows do
             rows[i]:Hide() rows[i].icon:Hide() rows[i].label:Hide() rows[i].state:Hide()
+            rows[i].up:Hide() rows[i].down:Hide()
         end
         empty:SetShown(#names == 0)
         content:SetHeight(math.max(ROW, #names * ROW))

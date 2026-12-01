@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Minimap Drawer
 ## Notes: Collects the addon buttons around the minimap into a drawer that opens from its own minimap button. /drawer for settings.
-## Version: 1.0
+## Version: 1.1
 ## IconTexture: Interface\AddOns\MinimapDrawer\img\icon
 ## SavedVariables: MinimapDrawerDB
 ## AddonCompartmentFunc: MinimapDrawer_OnAddonCompartmentClick

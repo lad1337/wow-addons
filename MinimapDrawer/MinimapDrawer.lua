@@ -85,6 +85,8 @@ local function IsCandidate(f)
     local name = f:GetName()
     if type(name) ~= "string" or IGNORE[name] then return false end
     if f.IsForbidden and f:IsForbidden() then return false end
+    -- ourselves, also as a copy another addon made (Leatrix Plus: LeaPlusCustomIcon_MinimapDrawerButton)
+    if name:find("MinimapDrawer") then return false end
     if name:find("^LibDBIcon10_") then return true end
     for _, pattern in ipairs(IGNORE_PATTERNS) do
         if name:find(pattern) then return false end
@@ -102,15 +104,46 @@ end
 
 local QueueLayout
 
+-- Every button name we know (seen this session or saved), in the user's order;
+-- names never ordered go last, alphabetically
+function ns.OrderedNames()
+    local set, names, rank = {}, {}, {}
+    for name in pairs(db.collect) do set[name] = true end
+    for name in pairs(ns.known) do set[name] = true end
+    for name in pairs(set) do names[#names + 1] = name end
+    for i, name in ipairs(db.order) do rank[name] = rank[name] or i end
+    table.sort(names, function(a, b)
+        local ra, rb = rank[a], rank[b]
+        if ra and rb then return ra < rb end
+        if ra or rb then return ra ~= nil end
+        return ns.DisplayName(a):lower() < ns.DisplayName(b):lower()
+    end)
+    return names
+end
+
+-- Move a button in the order: delta -1 / +1, or "top" / "bottom"
+function ns.Move(name, delta)
+    local names = ns.OrderedNames()
+    local i
+    for k, n in ipairs(names) do if n == name then i = k end end
+    if not i then return end
+    table.remove(names, i)
+    local j
+    if delta == "top" then j = 1
+    elseif delta == "bottom" then j = #names + 1
+    else j = math.max(1, math.min(#names + 1, i + delta)) end
+    table.insert(names, j, name)
+    db.order = names
+    QueueLayout()
+end
+
 local function Layout()
     if not drawer then return end
     local list = {}
-    for btn in pairs(captured) do
-        if btn:IsShown() then list[#list + 1] = btn end
+    for _, name in ipairs(ns.OrderedNames()) do
+        local btn = ns.known[name]
+        if btn and captured[btn] and btn:IsShown() then list[#list + 1] = btn end
     end
-    table.sort(list, function(a, b)
-        return ns.DisplayName(a:GetName()):lower() < ns.DisplayName(b:GetName()):lower()
-    end)
     local cols = math.max(1, math.min(db.columns, #list))
     local rows = math.max(1, math.ceil(#list / cols))
     for i, btn in ipairs(list) do
@@ -213,9 +246,13 @@ local function Capture(btn)
         ClearAllPoints = rawget(btn, "ClearAllPoints"),
         SetParent = rawget(btn, "SetParent"),
         RegisterForDrag = rawget(btn, "RegisterForDrag"),
+        showOnMouseover = btn.showOnMouseover,
     }
     for i = 1, btn:GetNumPoints() do s.points[i] = { btn:GetPoint(i) } end
     captured[btn] = s
+    -- LibDBIcon "show on mouseover" (Leatrix Plus "Hide addon buttons" turns it on):
+    -- off while in the drawer, or the button stays invisible there
+    btn.showOnMouseover = false
 
     RawSetParent(btn, drawer)
     if btn.RegisterForDrag then btn:RegisterForDrag() end   -- no dragging inside the drawer
@@ -253,7 +290,8 @@ local function Release(btn)
     btn:SetScale(s.scale)
     btn:SetFrameStrata(s.strata)
     btn:SetFrameLevel(s.level)
-    btn:SetAlpha(s.alpha)
+    btn.showOnMouseover = s.showOnMouseover
+    btn:SetAlpha(s.showOnMouseover and 0 or s.alpha)
     if s.draggable and btn.RegisterForDrag then btn:RegisterForDrag("LeftButton") end
     QueueLayout()
 end
@@ -304,11 +342,23 @@ function ns.IsCollected(btn) return captured[btn] ~= nil end
 
 -- ---------------------------------------------------------------- drawer button on the minimap
 
+-- On the minimap's edge at db.angle; follows the edge of a square minimap too
+-- (Leatrix Plus and others report the shape through GetMinimapShape)
 local function PlaceToggle()
     local a = math.rad(db.angle)
     local r = Minimap:GetWidth() / 2 + 10
+    local x, y = math.cos(a), math.sin(a)
+    if GetMinimapShape and GetMinimapShape() == "SQUARE" then
+        local d = math.sqrt(2) * r
+        x = math.max(-r, math.min(r, x * d))
+        y = math.max(-r, math.min(r, y * d))
+    else
+        x, y = x * r, y * r
+    end
+    -- in Minimap's coordinates, since the button isn't Minimap's child
+    local s = Minimap:GetEffectiveScale() / toggle:GetEffectiveScale()
     toggle:ClearAllPoints()
-    toggle:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+    toggle:SetPoint("CENTER", Minimap, "CENTER", x * s, y * s)
 end
 
 function ns.ToggleDrawer()
@@ -323,10 +373,17 @@ function ns.ToggleDrawer()
 end
 
 local function CreateToggle()
-    toggle = CreateFrame("Button", "MinimapDrawerButton", Minimap)
+    -- Deliberately NOT a child of Minimap: minimap addons (Leatrix Plus "replace non-standard
+    -- buttons") hide every named Minimap child button and make their own copy of it.
+    -- MinimapCluster still hides it together with the minimap.
+    toggle = CreateFrame("Button", "MinimapDrawerButton", MinimapCluster or UIParent)
     toggle:SetSize(31, 31)
     toggle:SetFrameStrata("MEDIUM")
     toggle:SetFrameLevel(8)
+    toggle:SetScale(Minimap:GetEffectiveScale() / toggle:GetParent():GetEffectiveScale())
+    Minimap:HookScript("OnShow", function() toggle:Show() end)
+    Minimap:HookScript("OnHide", function() toggle:Hide() if drawer then drawer:Hide() end end)
+    if not Minimap:IsShown() then toggle:Hide() end
     toggle:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     toggle:RegisterForDrag("LeftButton")
     toggle:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
@@ -376,6 +433,9 @@ local function CreateToggle()
     end)
     toggle:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
     PlaceToggle()
+    -- minimap addons reshape/resize the minimap after login
+    Minimap:HookScript("OnSizeChanged", PlaceToggle)
+    C_Timer.After(2, PlaceToggle)
 end
 
 -- ---------------------------------------------------------------- settings shared with Options.lua
@@ -429,9 +489,10 @@ SlashCmdList.MINIMAPDRAWER = function(msg)
     elseif cmd == "reset" then
         for btn in pairs(captured) do Release(btn) end
         wipe(db.collect)
+        wipe(db.order)
         for name in pairs(ns.known) do db.collect[name] = db.autoCollect end
         for name in pairs(ns.known) do Apply(name) end
-        Print("button choices reset")
+        Print("button choices and order reset")
         if ns.RefreshOptions then ns.RefreshOptions() end
     else
         Print("/drawer (settings) | open | scan | reset")
@@ -458,6 +519,14 @@ events:SetScript("OnEvent", function(self, event, arg1)
         db.collect = db.collect or {}
         db.columns = db.columns or 5
         db.angle = db.angle or 200
+        db.order = db.order or {}
+        -- forget copies of our own button (e.g. made by Leatrix Plus before 1.1)
+        for name in pairs(db.collect) do
+            if name:find("MinimapDrawer") then db.collect[name] = nil end
+        end
+        for i = #db.order, 1, -1 do
+            if db.order[i]:find("MinimapDrawer") then table.remove(db.order, i) end
+        end
         if db.autoCollect == nil then db.autoCollect = true end
         if db.closeOnClick == nil then db.closeOnClick = true end
         if db.closeOnLeave == nil then db.closeOnLeave = false end
