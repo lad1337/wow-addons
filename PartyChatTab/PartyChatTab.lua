@@ -10,7 +10,7 @@
 -- /partytab instance  toggle using /instance chat in instance groups (default off)
 -- /partytab name X    rename the tab (default "Party")
 -- /partytab leave X   on leaving the group, switch to chat tab X (default "General");
---                     /partytab leave alone turns that off
+--                     "last" = the tab you were on before; /partytab leave alone turns it off
 
 local ADDON_NAME, ns = ...
 
@@ -157,8 +157,40 @@ local GROUP_TYPES = {
 
 -- After leaving: bring the chosen tab to the front and stop Enter talking to
 -- a group that no longer exists
+-- leaveTab value meaning "the tab you were on before the Party tab"
+ns.LAST = "@last"
+
+-- The last docked tab you had in front that isn't ours
+local lastTab
+
+local function SelectedDockFrame()
+    local dock = GENERAL_CHAT_DOCK
+    if dock and FCFDock_GetSelectedWindow then return FCFDock_GetSelectedWindow(dock) end
+    return SELECTED_DOCK_FRAME
+end
+
+local function Remember(frame)
+    if frame and frame ~= FindTab() then lastTab = frame end
+end
+
+-- Every way of selecting a docked tab ends up in one of these
+if FCFDock_SelectWindow then
+    hooksecurefunc("FCFDock_SelectWindow", function(_, frame) if db then Remember(frame) end end)
+elseif FCF_SelectDockFrame then
+    hooksecurefunc("FCF_SelectDockFrame", function(frame) if db then Remember(frame) end end)
+end
+
+local function LastTabFrame()
+    if lastTab and lastTab ~= FindTab() and (lastTab:IsShown() or lastTab.isDocked) then
+        return lastTab
+    end
+end
+
 local function SwitchAway()
-    local frame = FindTabByName(db.leaveTab) or DEFAULT_CHAT_FRAME
+    local frame
+    if db.leaveTab == ns.LAST then frame = LastTabFrame()
+    else frame = FindTabByName(db.leaveTab) end
+    frame = frame or DEFAULT_CHAT_FRAME
     if frame.isDocked and FCF_SelectDockFrame then
         FCF_SelectDockFrame(frame)
     elseif not frame:IsShown() then
@@ -178,7 +210,10 @@ local wasInGroup = false
 local function Update()
     local grouped = WantTab()
     if grouped then
+        -- note the tab in front before opening ours (opening can select it)
+        local before = not wasGrouped and SelectedDockFrame()
         Open()
+        if before then Remember(before) end
         if not wasGrouped and db.switch then SwitchToGroup() end
     elseif not db.keep then
         Close()
@@ -246,9 +281,12 @@ SlashCmdList.PARTYCHATTAB = function(msg)
         ns.Rename(rest)
         Print("tab name is now \"" .. db.name .. "\"")
     elseif cmd == "leave" then
+        if rest:lower() == "last" then rest = ns.LAST end
         db.leaveTab = rest
         if rest == "" then
             Print("switch tab on leaving the group: " .. OnOff(false))
+        elseif rest == ns.LAST then
+            Print("on leaving the group, switch back to the tab you were on before")
         else
             Print("on leaving the group, switch to \"" .. rest .. "\"")
         end

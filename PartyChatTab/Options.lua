@@ -76,21 +76,25 @@ local function CreatePanel()
     local leave = CreateFrame("Frame", "PartyChatTab_LeaveTab", panel, "UIDropDownMenuTemplate")
     leave:SetPoint("TOPLEFT", x + 62, y + 8)
     UIDropDownMenu_SetWidth(leave, 140)
-    local function LeaveText()
-        local v = ns.Get("leaveTab")
-        return (v == nil or v == "") and NONE or v
+    local LAST = "(last one)"
+    local function Display(v)
+        if v == nil or v == "" then return NONE end
+        if v == ns.LAST then return LAST end
+        return v
     end
+    local function LeaveText() return Display(ns.Get("leaveTab")) end
     UIDropDownMenu_Initialize(leave, function()
         local current = ns.Get("leaveTab") or ""
         local choices = ns.TabNames()
         local listed = false
         for _, n in ipairs(choices) do if n == current then listed = true end end
         -- keep a saved choice selectable even if that tab isn't open right now
-        if current ~= "" and not listed then table.insert(choices, 1, current) end
+        if current ~= "" and current ~= ns.LAST and not listed then table.insert(choices, 1, current) end
+        table.insert(choices, 1, ns.LAST)
         table.insert(choices, 1, "")
         for _, value in ipairs(choices) do
             local info = UIDropDownMenu_CreateInfo()
-            info.text = value == "" and NONE or value
+            info.text = Display(value)
             info.checked = value == current
             info.func = function()
                 ns.Set("leaveTab", value)
@@ -99,7 +103,8 @@ local function CreatePanel()
             UIDropDownMenu_AddButton(info)
         end
     end)
-    AddTooltip(leave, "When you leave the group, bring this chat tab to the front and set Enter back to /say.")
+    AddTooltip(leave, "When you leave the group, bring this chat tab to the front and set Enter back to /say.\n"
+        .. "(last one): the tab you were on before the Party tab.")
     refreshers[#refreshers + 1] = function() UIDropDownMenu_SetText(leave, LeaveText()) end
 
     y = y - 40
