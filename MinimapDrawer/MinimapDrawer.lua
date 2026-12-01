@@ -153,6 +153,9 @@ local function Layout()
         local big = math.max(w or 0, h or 0)
         if big > CELL - 4 then scale = (CELL - 4) / big end
         btn:SetScale(scale)
+        -- some buttons pin their strata/level (e.g. to stay under the minimap border): unpin in the drawer
+        if btn.SetFixedFrameStrata then btn:SetFixedFrameStrata(false) end
+        if btn.SetFixedFrameLevel then btn:SetFixedFrameLevel(false) end
         btn:SetFrameStrata(drawer:GetFrameStrata())
         btn:SetFrameLevel(drawer:GetFrameLevel() + 5)
         if btn.fadeOut then pcall(btn.fadeOut.Stop, btn.fadeOut) end
@@ -197,19 +200,27 @@ local function AnchorDrawer()
 end
 
 local function CreateDrawer()
-    drawer = CreateFrame("Frame", "MinimapDrawerFrame", UIParent, "BackdropTemplate")
+    drawer = CreateFrame("Frame", "MinimapDrawerFrame", UIParent)
     drawer:SetFrameStrata("HIGH")
     drawer:SetClampedToScreen(true)
     drawer:EnableMouse(true)
     drawer:Hide()
-    drawer:SetBackdrop({
+    -- Background and border (option) live on their own frame one stratum lower, so the
+    -- collected buttons (HIGH) are always drawn on top of it whatever their frame levels.
+    local bg = CreateFrame("Frame", nil, drawer, "BackdropTemplate")
+    bg:SetAllPoints()
+    bg:SetFrameStrata("MEDIUM")
+    bg:SetFrameLevel(1)
+    bg:SetBackdrop({
         bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
         edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
         tile = true, tileSize = 16, edgeSize = 14,
         insets = { left = 3, right = 3, top = 3, bottom = 3 },
     })
-    drawer:SetBackdropColor(0.05, 0.05, 0.1, 0.92)
-    drawer:SetBackdropBorderColor(0.85, 0.7, 0.3, 1)
+    bg:SetBackdropColor(0.05, 0.05, 0.1, 0.92)
+    bg:SetBackdropBorderColor(0.85, 0.7, 0.3, 1)
+    bg:SetShown(db.background)
+    drawer.bg = bg
     drawer.empty = drawer:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     drawer.empty:SetPoint("CENTER")
     drawer.empty:SetText("No buttons in the drawer")
@@ -249,6 +260,8 @@ local function Capture(btn)
         SetParent = rawget(btn, "SetParent"),
         RegisterForDrag = rawget(btn, "RegisterForDrag"),
         showOnMouseover = btn.showOnMouseover,
+        fixedStrata = btn.HasFixedFrameStrata and btn:HasFixedFrameStrata(),
+        fixedLevel = btn.HasFixedFrameLevel and btn:HasFixedFrameLevel(),
     }
     for i = 1, btn:GetNumPoints() do s.points[i] = { btn:GetPoint(i) } end
     captured[btn] = s
@@ -292,6 +305,8 @@ local function Release(btn)
     btn:SetScale(s.scale)
     btn:SetFrameStrata(s.strata)
     btn:SetFrameLevel(s.level)
+    if btn.SetFixedFrameStrata then btn:SetFixedFrameStrata(s.fixedStrata and true or false) end
+    if btn.SetFixedFrameLevel then btn:SetFixedFrameLevel(s.fixedLevel and true or false) end
     btn.showOnMouseover = s.showOnMouseover
     btn:SetAlpha(s.showOnMouseover and 0 or s.alpha)
     if s.draggable and btn.RegisterForDrag then btn:RegisterForDrag("LeftButton") end
@@ -448,6 +463,7 @@ ns.OPTIONS = {
     { key = "closeOnClick", label = "Close the drawer after clicking a button" },
     { key = "closeOnLeave", label = "Close the drawer when the mouse leaves it",
       tip = "Closes about a second after the mouse leaves the drawer. Escape always closes it." },
+    { key = "background",   label = "Show a background and border behind the buttons" },
     { key = "lock",         label = "Lock the drawer button",
       tip = "Off: drag the drawer button around the minimap." },
 }
@@ -457,6 +473,7 @@ function ns.Get(key) return db[key] end
 function ns.Set(key, value)
     db[key] = value
     if key == "columns" then QueueLayout() end
+    if key == "background" and drawer then drawer.bg:SetShown(value) end
 end
 
 function ns.SetAll(on)
@@ -533,6 +550,7 @@ events:SetScript("OnEvent", function(self, event, arg1)
         if db.closeOnClick == nil then db.closeOnClick = true end
         if db.closeOnLeave == nil then db.closeOnLeave = false end
         if db.lock == nil then db.lock = false end
+        if db.background == nil then db.background = false end
         ns.CreateOptions()
     elseif event == "PLAYER_LOGIN" then
         CreateDrawer()
