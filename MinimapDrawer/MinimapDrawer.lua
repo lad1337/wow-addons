@@ -1,0 +1,484 @@
+-- Minimap Drawer: collects the addon buttons around the minimap into a drawer
+-- that opens when you click the drawer's own minimap button.
+--
+-- Buttons you don't want collected stay on the minimap (settings page, Options.lua).
+-- Left-click the drawer button: open/close. Right-click: settings. Drag: move it around the minimap.
+--
+-- /drawer          open the settings page
+-- /drawer open     open/close the drawer
+-- /drawer scan     look for new minimap buttons now
+-- /drawer reset    let every button go back to the minimap and forget the choices
+
+local ADDON_NAME, ns = ...
+
+local db
+local captured = {}   -- button -> saved state (parent, points, ...) to put it back
+local hooked = {}     -- button -> true once our OnShow/OnHide/OnClick hooks are on
+ns.known = {}         -- name -> button, every candidate seen this session
+
+local ICON = "Interface\\AddOns\\MinimapDrawer\\img\\icon"
+local CELL = 36       -- grid cell size of the drawer
+local PAD = 8
+
+-- Raw frame methods: captured buttons get no-op SetPoint/ClearAllPoints/SetParent
+-- so their addon can't pull them back onto the minimap; we position them with these.
+local proto = CreateFrame("Frame")
+local RawSetPoint = proto.SetPoint
+local RawClearAllPoints = proto.ClearAllPoints
+local RawSetParent = proto.SetParent
+local function noop() end
+
+local function Print(msg)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffMinimap Drawer:|r " .. msg)
+end
+
+-- Blizzard's own minimap widgets: never collected
+local IGNORE = {
+    MinimapZoomIn = true, MinimapZoomOut = true, MiniMapTracking = true, MiniMapTrackingButton = true,
+    MiniMapTrackingFrame = true, GameTimeFrame = true, TimeManagerClockButton = true,
+    MiniMapMailFrame = true, MiniMapWorldMapButton = true, MinimapZoneTextButton = true,
+    MiniMapBattlefieldFrame = true, MiniMapLFGFrame = true, LFGMinimapFrame = true,
+    QueueStatusMinimapButton = true, QueueStatusButton = true, ExpansionLandingPageMinimapButton = true,
+    GarrisonLandingPageMinimapButton = true, AddonCompartmentFrame = true, MinimapBackdrop = true,
+    MiniMapInstanceDifficulty = true, GuildInstanceDifficulty = true, MiniMapChallengeMode = true,
+    MiniMapVoiceChatFrame = true, MiniMapMeetingStoneFrame = true, MinimapToggleButton = true,
+    MiniMapRecordingButton = true, HelpOpenTicketButton = true, HelpOpenWebTicketButton = true,
+    MinimapCluster = true, MiniMapBattlefieldIcon = true, MinimapNorthTag = true,
+    MinimapCompassTexture = true, MinimapBorder = true, MinimapBorderTop = true,
+}
+-- Map pins and other non-button minimap children (by name pattern)
+local IGNORE_PATTERNS = {
+    "^Mini[Mm]ap",              -- Blizzard (addon buttons named like this are rare)
+    "^MinimapDrawer",
+    "^Questie", "^GatherMate", "^Gatherer", "^HandyNotes", "^TomTom", "^Carbonite",
+    "^Routes", "^HereBeDragons", "^HBD", "^DBMHudMap", "^ElvUI", "Pin",
+}
+
+-- Short readable name for a button ("LibDBIcon10_Details" -> "Details")
+function ns.DisplayName(name)
+    local s = name:gsub("^LibDBIcon10_", "")
+    s = s:gsub("_?[Mm]ini[Mm]ap_?[Bb]utton$", ""):gsub("_?[Mm]ini[Mm]ap$", ""):gsub("_?Button$", "")
+    if s == "" then s = name end
+    return s
+end
+
+-- Best guess at the button's icon texture (for the settings list)
+function ns.IconOf(btn)
+    if not btn then return nil end
+    local ok, tex = pcall(function()
+        local t = btn.icon or btn.Icon or (btn.GetNormalTexture and btn:GetNormalTexture())
+        if t and t.GetTexture then return t:GetTexture() end
+        for _, region in ipairs({ btn:GetRegions() }) do
+            if region:IsObjectType("Texture") and region:GetDrawLayer() == "ARTWORK" then
+                return region:GetTexture()
+            end
+        end
+    end)
+    if ok then return tex end
+end
+
+local toggle, drawer
+
+local function IsCandidate(f)
+    if f == toggle or f == drawer or captured[f] then return captured[f] ~= nil end
+    if type(f) ~= "table" or not f.GetName or not f.IsObjectType then return false end
+    local name = f:GetName()
+    if type(name) ~= "string" or IGNORE[name] then return false end
+    if f.IsForbidden and f:IsForbidden() then return false end
+    if name:find("^LibDBIcon10_") then return true end
+    for _, pattern in ipairs(IGNORE_PATTERNS) do
+        if name:find(pattern) then return false end
+    end
+    if name:find("%d$") then return false end   -- numbered = pins / pooled frames
+    local ok, w, h = pcall(f.GetSize, f)
+    if not ok or not w or w < 14 or w > 64 or h < 14 or h > 64 then return false end
+    if f:IsObjectType("Button") then return true end
+    local lname = name:lower()
+    return f:IsObjectType("Frame") and f:IsMouseEnabled()
+        and (lname:find("button") or lname:find("minimap")) and true or false
+end
+
+-- ---------------------------------------------------------------- drawer frame
+
+local QueueLayout
+
+local function Layout()
+    if not drawer then return end
+    local list = {}
+    for btn in pairs(captured) do
+        if btn:IsShown() then list[#list + 1] = btn end
+    end
+    table.sort(list, function(a, b)
+        return ns.DisplayName(a:GetName()):lower() < ns.DisplayName(b:GetName()):lower()
+    end)
+    local cols = math.max(1, math.min(db.columns, #list))
+    local rows = math.max(1, math.ceil(#list / cols))
+    for i, btn in ipairs(list) do
+        local c, r = (i - 1) % cols, math.floor((i - 1) / cols)
+        local w, h = btn:GetSize()
+        local scale = 1
+        local big = math.max(w or 0, h or 0)
+        if big > CELL - 4 then scale = (CELL - 4) / big end
+        btn:SetScale(scale)
+        btn:SetFrameStrata(drawer:GetFrameStrata())
+        btn:SetFrameLevel(drawer:GetFrameLevel() + 5)
+        if btn.fadeOut then pcall(btn.fadeOut.Stop, btn.fadeOut) end
+        btn:SetAlpha(1)
+        RawClearAllPoints(btn)
+        RawSetPoint(btn, "CENTER", drawer, "TOPLEFT",
+            (PAD + c * CELL + CELL / 2) / scale, -(PAD + r * CELL + CELL / 2) / scale)
+    end
+    if #list == 0 then
+        drawer.empty:Show()
+        drawer:SetSize(170, 40)
+    else
+        drawer.empty:Hide()
+        drawer:SetSize(PAD * 2 + cols * CELL, PAD * 2 + rows * CELL)
+    end
+end
+
+local layoutPending = false
+QueueLayout = function()
+    if layoutPending then return end
+    layoutPending = true
+    C_Timer.After(0, function()
+        layoutPending = false
+        Layout()
+    end)
+end
+
+-- Open toward the middle of the screen from wherever the drawer button sits
+local function AnchorDrawer()
+    drawer:ClearAllPoints()
+    local x, y = toggle:GetCenter()
+    if not x then
+        drawer:SetPoint("CENTER")
+        return
+    end
+    local s = toggle:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    x, y = x * s, y * s
+    local right = x > UIParent:GetWidth() / 2
+    local top = y > UIParent:GetHeight() / 2
+    drawer:SetPoint((top and "TOP" or "BOTTOM") .. (right and "RIGHT" or "LEFT"), toggle,
+        (top and "BOTTOM" or "TOP") .. (right and "LEFT" or "RIGHT"), 0, 0)
+end
+
+local function CreateDrawer()
+    drawer = CreateFrame("Frame", "MinimapDrawerFrame", UIParent, "BackdropTemplate")
+    drawer:SetFrameStrata("HIGH")
+    drawer:SetClampedToScreen(true)
+    drawer:EnableMouse(true)
+    drawer:Hide()
+    drawer:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 14,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    drawer:SetBackdropColor(0.05, 0.05, 0.1, 0.92)
+    drawer:SetBackdropBorderColor(0.85, 0.7, 0.3, 1)
+    drawer.empty = drawer:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    drawer.empty:SetPoint("CENTER")
+    drawer.empty:SetText("No buttons in the drawer")
+    table.insert(UISpecialFrames, "MinimapDrawerFrame")   -- Escape closes it
+
+    -- close when the mouse has been away for a moment (option)
+    local away = 0
+    drawer:SetScript("OnShow", function() away = 0 end)
+    drawer:SetScript("OnUpdate", function(self, elapsed)
+        if not db.closeOnLeave then return end
+        if MouseIsOver(self) or MouseIsOver(toggle) then
+            away = 0
+        else
+            away = away + elapsed
+            if away > 1 then self:Hide() end
+        end
+    end)
+end
+
+-- ---------------------------------------------------------------- capture / release
+
+local function Capture(btn)
+    if captured[btn] then return end
+    if InCombatLockdown() and btn:IsProtected() then return end   -- try again after combat
+    local s = {
+        parent = btn:GetParent(),
+        points = {},
+        strata = btn:GetFrameStrata(),
+        level = btn:GetFrameLevel(),
+        scale = btn:GetScale(),
+        alpha = btn:GetAlpha(),
+        draggable = btn:GetScript("OnDragStart") ~= nil,
+        SetPoint = rawget(btn, "SetPoint"),
+        ClearAllPoints = rawget(btn, "ClearAllPoints"),
+        SetParent = rawget(btn, "SetParent"),
+        RegisterForDrag = rawget(btn, "RegisterForDrag"),
+    }
+    for i = 1, btn:GetNumPoints() do s.points[i] = { btn:GetPoint(i) } end
+    captured[btn] = s
+
+    RawSetParent(btn, drawer)
+    if btn.RegisterForDrag then btn:RegisterForDrag() end   -- no dragging inside the drawer
+    btn.SetPoint, btn.ClearAllPoints, btn.SetParent, btn.RegisterForDrag = noop, noop, noop, noop
+
+    if not hooked[btn] then
+        hooked[btn] = true
+        btn:HookScript("OnShow", function(self) if captured[self] then QueueLayout() end end)
+        btn:HookScript("OnHide", function(self) if captured[self] then QueueLayout() end end)
+        if btn:HasScript("OnClick") then
+            btn:HookScript("OnClick", function(self)
+                if captured[self] and db.closeOnClick and drawer:IsShown() then drawer:Hide() end
+            end)
+        end
+        -- LibDBIcon "show on mouseover" fades buttons out: keep them visible in the drawer
+        if btn.fadeOut then
+            pcall(btn.fadeOut.HookScript, btn.fadeOut, "OnFinished", function()
+                if captured[btn] then btn:SetAlpha(1) end
+            end)
+        end
+    end
+    QueueLayout()
+end
+
+local function Release(btn)
+    local s = captured[btn]
+    if not s then return end
+    if InCombatLockdown() and btn:IsProtected() then return end
+    captured[btn] = nil
+    btn.SetPoint, btn.ClearAllPoints, btn.SetParent, btn.RegisterForDrag =
+        s.SetPoint, s.ClearAllPoints, s.SetParent, s.RegisterForDrag
+    RawSetParent(btn, s.parent)
+    RawClearAllPoints(btn)
+    for _, p in ipairs(s.points) do RawSetPoint(btn, unpack(p)) end
+    btn:SetScale(s.scale)
+    btn:SetFrameStrata(s.strata)
+    btn:SetFrameLevel(s.level)
+    btn:SetAlpha(s.alpha)
+    if s.draggable and btn.RegisterForDrag then btn:RegisterForDrag("LeftButton") end
+    QueueLayout()
+end
+
+-- Collect or release a known button according to its saved choice
+local function Apply(name)
+    local btn = ns.known[name]
+    if not btn then return end
+    if db.collect[name] then Capture(btn) else Release(btn) end
+end
+
+local function Consider(f)
+    if not IsCandidate(f) then return end
+    local name = f:GetName()
+    if ns.known[name] ~= f then
+        ns.known[name] = f
+        if db.collect[name] == nil then db.collect[name] = db.autoCollect end
+    end
+    Apply(name)
+end
+
+local function LDBI()
+    return LibStub and LibStub("LibDBIcon-1.0", true)
+end
+
+function ns.Scan()
+    if not db or not drawer then return end
+    for _, parent in ipairs({ Minimap, MinimapBackdrop }) do
+        if parent then
+            for _, child in ipairs({ parent:GetChildren() }) do Consider(child) end
+        end
+    end
+    local lib = LDBI()
+    if lib and lib.GetButtonList then
+        for _, name in ipairs(lib:GetButtonList()) do Consider(lib:GetMinimapButton(name)) end
+    end
+    if ns.RefreshOptions then ns.RefreshOptions() end
+end
+
+-- Settings page: change one button's choice
+function ns.SetCollect(name, on)
+    db.collect[name] = on and true or false
+    Apply(name)
+    QueueLayout()
+end
+
+function ns.IsCollected(btn) return captured[btn] ~= nil end
+
+-- ---------------------------------------------------------------- drawer button on the minimap
+
+local function PlaceToggle()
+    local a = math.rad(db.angle)
+    local r = Minimap:GetWidth() / 2 + 10
+    toggle:ClearAllPoints()
+    toggle:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+end
+
+function ns.ToggleDrawer()
+    if drawer:IsShown() then
+        drawer:Hide()
+    else
+        ns.Scan()
+        Layout()
+        AnchorDrawer()
+        drawer:Show()
+    end
+end
+
+local function CreateToggle()
+    toggle = CreateFrame("Button", "MinimapDrawerButton", Minimap)
+    toggle:SetSize(31, 31)
+    toggle:SetFrameStrata("MEDIUM")
+    toggle:SetFrameLevel(8)
+    toggle:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    toggle:RegisterForDrag("LeftButton")
+    toggle:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    local bg = toggle:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    bg:SetSize(22, 22)
+    bg:SetPoint("TOPLEFT", 5, -4)
+    local icon = toggle:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(ICON)
+    icon:SetSize(21, 21)
+    icon:SetPoint("TOPLEFT", 5, -5)
+    toggle.icon = icon
+    local border = toggle:CreateTexture(nil, "OVERLAY")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT")
+
+    toggle:SetScript("OnClick", function(_, mouse)
+        if mouse == "RightButton" then ns.OpenSettings() else ns.ToggleDrawer() end
+    end)
+    toggle:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 6, -6) end)
+    toggle:SetScript("OnMouseUp", function() icon:SetPoint("TOPLEFT", 5, -5) end)
+    toggle:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText("Minimap Drawer")
+        local n = 0
+        for _ in pairs(captured) do n = n + 1 end
+        GameTooltip:AddLine(n .. " button" .. (n == 1 and "" or "s") .. " in the drawer", 1, 1, 1)
+        GameTooltip:AddLine("|cffffd200Left-click|r open / close", 0.8, 0.8, 0.8)
+        GameTooltip:AddLine("|cffffd200Right-click|r settings", 0.8, 0.8, 0.8)
+        if not db.lock then GameTooltip:AddLine("|cffffd200Drag|r move", 0.8, 0.8, 0.8) end
+        GameTooltip:Show()
+    end)
+    toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    toggle:SetScript("OnDragStart", function(self)
+        if db.lock then return end
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local cx, cy = GetCursorPosition()
+            local scale = Minimap:GetEffectiveScale()
+            local dx, dy = cx / scale - mx, cy / scale - my
+            db.angle = math.deg(math.atan2(dy, dx))
+            PlaceToggle()
+            if drawer:IsShown() then AnchorDrawer() end
+        end)
+    end)
+    toggle:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+    PlaceToggle()
+end
+
+-- ---------------------------------------------------------------- settings shared with Options.lua
+
+ns.OPTIONS = {
+    { key = "autoCollect",  label = "Collect new buttons automatically",
+      tip = "Buttons from addons you install later go into the drawer.\nOff: they stay on the minimap until you tick them below." },
+    { key = "closeOnClick", label = "Close the drawer after clicking a button" },
+    { key = "closeOnLeave", label = "Close the drawer when the mouse leaves it",
+      tip = "Closes about a second after the mouse leaves the drawer. Escape always closes it." },
+    { key = "lock",         label = "Lock the drawer button",
+      tip = "Off: drag the drawer button around the minimap." },
+}
+
+function ns.Get(key) return db[key] end
+
+function ns.Set(key, value)
+    db[key] = value
+    if key == "columns" then QueueLayout() end
+end
+
+function ns.SetAll(on)
+    for name in pairs(ns.known) do ns.SetCollect(name, on) end
+    if ns.RefreshOptions then ns.RefreshOptions() end
+end
+
+function ns.SavedNames()
+    return db.collect
+end
+
+function ns.OpenSettings()
+    if ns.category then Settings.OpenToCategory(ns.category:GetID()) end
+end
+
+function MinimapDrawer_OnAddonCompartmentClick()
+    ns.ToggleDrawer()
+end
+
+SLASH_MINIMAPDRAWER1 = "/drawer"
+SlashCmdList.MINIMAPDRAWER = function(msg)
+    local cmd = (msg or ""):match("^%s*(%S*)"):lower()
+    if cmd == "" then
+        ns.OpenSettings()
+    elseif cmd == "open" or cmd == "toggle" then
+        ns.ToggleDrawer()
+    elseif cmd == "scan" then
+        ns.Scan()
+        local n = 0
+        for _ in pairs(ns.known) do n = n + 1 end
+        Print(n .. " minimap button" .. (n == 1 and "" or "s") .. " found")
+    elseif cmd == "reset" then
+        for btn in pairs(captured) do Release(btn) end
+        wipe(db.collect)
+        for name in pairs(ns.known) do db.collect[name] = db.autoCollect end
+        for name in pairs(ns.known) do Apply(name) end
+        Print("button choices reset")
+        if ns.RefreshOptions then ns.RefreshOptions() end
+    else
+        Print("/drawer (settings) | open | scan | reset")
+    end
+end
+
+-- ---------------------------------------------------------------- events
+
+local scanPending = false
+local function QueueScan(delay)
+    if scanPending then return end
+    scanPending = true
+    C_Timer.After(delay or 0.5, function()
+        scanPending = false
+        ns.Scan()
+    end)
+end
+
+local events = CreateFrame("Frame")
+events:SetScript("OnEvent", function(self, event, arg1)
+    if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
+        MinimapDrawerDB = MinimapDrawerDB or {}
+        db = MinimapDrawerDB
+        db.collect = db.collect or {}
+        db.columns = db.columns or 5
+        db.angle = db.angle or 200
+        if db.autoCollect == nil then db.autoCollect = true end
+        if db.closeOnClick == nil then db.closeOnClick = true end
+        if db.closeOnLeave == nil then db.closeOnLeave = false end
+        if db.lock == nil then db.lock = false end
+        ns.CreateOptions()
+    elseif event == "PLAYER_LOGIN" then
+        CreateDrawer()
+        CreateToggle()
+        local lib = LDBI()
+        if lib and lib.RegisterCallback then
+            pcall(lib.RegisterCallback, ns, "LibDBIcon_IconCreated", function() QueueScan(0.1) end)
+        end
+        -- addons create their buttons at different times after login
+        ns.Scan()
+        for _, t in ipairs({ 1, 3, 8, 20 }) do C_Timer.After(t, ns.Scan) end
+    elseif event == "ADDON_LOADED" then
+        if toggle then QueueScan() end   -- load-on-demand addons
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        QueueScan()                       -- protected buttons skipped during combat
+    end
+end)
+events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_REGEN_ENABLED")
