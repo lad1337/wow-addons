@@ -74,7 +74,7 @@ local function CreatePanel()
     -- button list
     y = y - 40
     Label(panel, x, y, "Buttons", "GameFontNormal")
-    Label(panel, x + 70, y - 1, "arrows: order · unticked: stays on the minimap", "GameFontHighlightSmall")
+    Label(panel, x + 70, y - 1, "drag to reorder · unticked: stays on the minimap", "GameFontHighlightSmall")
 
     local function SmallButton(text, dx, onClick, tip)
         local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
@@ -119,75 +119,110 @@ local function CreatePanel()
 
     local empty = Label(content, 8, -6, "No minimap buttons found yet.", "GameFontDisableSmall")
 
+    -- Rows can be dragged (by the row, not the checkbox) to set the order in the drawer
+    local slot = content:CreateTexture(nil, "BACKGROUND", nil, 1)
+    slot:SetColorTexture(0.25, 0.75, 1, 0.25)
+    slot:SetHeight(ROW)
+    slot:Hide()
+
     local rows = {}
+    local count = 0
+    local dragRow, dragTo
+    local function RowY(i) return -(i - 1) * ROW end
+
+    local function DragUpdate()
+        local _, cy = GetCursorPosition()
+        cy = cy / content:GetEffectiveScale()
+        -- scroll while the cursor is above / below the list
+        local max = scroll:GetVerticalScrollRange()
+        if cy > scroll:GetTop() then
+            scroll:SetVerticalScroll(math.max(0, scroll:GetVerticalScroll() - 4))
+        elseif cy < scroll:GetBottom() then
+            scroll:SetVerticalScroll(math.min(max, scroll:GetVerticalScroll() + 4))
+        end
+        local off = content:GetTop() - cy
+        dragTo = math.max(1, math.min(count, math.floor(off / ROW) + 1))
+        dragRow:ClearAllPoints()
+        dragRow:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(off - ROW / 2))
+        dragRow:SetPoint("RIGHT", content, "RIGHT")
+        slot:ClearAllPoints()
+        slot:SetPoint("TOPLEFT", content, "TOPLEFT", 0, RowY(dragTo))
+        slot:SetPoint("RIGHT", content, "RIGHT")
+        slot:Show()
+    end
+
     local function GetRow(i)
         if rows[i] then return rows[i] end
-        -- up / down arrows: order in the drawer (shift-click: to the top / bottom)
-        local function Arrow(dir, dx)
-            local a = CreateFrame("Button", nil, content)
-            a:SetSize(22, 22)
-            a:SetPoint("TOPLEFT", dx, -(i - 1) * ROW - 1)
-            local tex = "Interface\\ChatFrame\\UI-ChatIcon-Scroll" .. (dir < 0 and "Up" or "Down")
-            a:SetNormalTexture(tex .. "-Up")
-            a:SetPushedTexture(tex .. "-Down")
-            a:SetDisabledTexture(tex .. "-Disabled")
-            a:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
-            a:SetScript("OnClick", function()
-                local row = rows[i]
-                if IsShiftKeyDown() then
-                    ns.Move(row.name, dir < 0 and "top" or "bottom")
-                else
-                    ns.Move(row.name, dir)
-                end
-                ns.RefreshOptions()
-            end)
-            AddTooltip(a, dir < 0 and "Move up in the drawer\n|cffffd200Shift-click|r: to the top"
-                or "Move down in the drawer\n|cffffd200Shift-click|r: to the bottom")
-            return a
-        end
-        local up = Arrow(-1, 2)
-        local down = Arrow(1, 24)
-
-        local r = CreateFrame("CheckButton", "MinimapDrawer_Row" .. i, content, "InterfaceOptionsCheckButtonTemplate")
-        r:SetPoint("TOPLEFT", 50, -(i - 1) * ROW)
-        r:SetHitRectInsets(0, -300, 0, 0)
-        r.up, r.down = up, down
-        r.icon = content:CreateTexture(nil, "ARTWORK")
-        r.icon:SetSize(18, 18)
-        r.icon:SetPoint("LEFT", r, "RIGHT", 4, 1)
-        r.label = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        r.label:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
-        r.state = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-        r.state:SetPoint("LEFT", r.label, "RIGHT", 8, 0)
-        r:SetScript("OnClick", function(self)
-            ns.SetCollect(self.name, self:GetChecked())
+        local r = CreateFrame("Button", nil, content)
+        r:SetHeight(ROW)
+        r.index = i
+        r:SetHighlightTexture("Interface\Buttons\WHITE8X8")
+        r:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.08)
+        r.bg = r:CreateTexture(nil, "BACKGROUND")
+        r.bg:SetAllPoints()
+        r.bg:SetColorTexture(1, 0.82, 0, 0.2)
+        r.bg:Hide()
+        r.grip = r:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+        r.grip:SetPoint("LEFT", 6, 0)
+        r.grip:SetText("=")
+        r.check = CreateFrame("CheckButton", "MinimapDrawer_Row" .. i, r, "InterfaceOptionsCheckButtonTemplate")
+        r.check:SetPoint("LEFT", 18, 0)
+        r.check:SetScript("OnClick", function(self)
+            ns.SetCollect(r.name, self:GetChecked())
             C_Timer.After(0, ns.RefreshOptions)
         end)
+        r.icon = r:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(18, 18)
+        r.icon:SetPoint("LEFT", r.check, "RIGHT", 4, 1)
+        r.label = r:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        r.label:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
+        r.state = r:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        r.state:SetPoint("LEFT", r.label, "RIGHT", 8, 0)
+        r:RegisterForDrag("LeftButton")
         r:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(ns.DisplayName(self.name))
             GameTooltip:AddLine(self.name, 0.7, 0.7, 0.7)
+            GameTooltip:AddLine("Drag to change its place in the drawer", 1, 0.82, 0)
             GameTooltip:Show()
         end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        r:SetScript("OnDragStart", function(self)
+            GameTooltip:Hide()
+            dragRow, dragTo = self, self.index
+            self.bg:Show()
+            self:SetFrameLevel(content:GetFrameLevel() + 20)
+            content:SetScript("OnUpdate", DragUpdate)
+        end)
+        r:SetScript("OnDragStop", function(self)
+            content:SetScript("OnUpdate", nil)
+            slot:Hide()
+            self.bg:Hide()
+            self:SetFrameLevel(content:GetFrameLevel() + 1)
+            if dragTo and dragTo ~= self.index then ns.MoveTo(self.name, dragTo) end
+            dragRow, dragTo = nil, nil
+            ns.RefreshOptions()
+        end)
         rows[i] = r
         return r
     end
 
     function ns.RefreshOptions()
-        if not panel:IsShown() then return end
+        if not panel:IsShown() or dragRow then return end
         local names = ns.OrderedNames()
+        count = #names
         for i, name in ipairs(names) do
             local r = GetRow(i)
-            r.up:Show() r.down:Show()
-            r.up:SetEnabled(i > 1)
-            r.down:SetEnabled(i < #names)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, RowY(i))
+            r:SetPoint("RIGHT", content, "RIGHT")
             local btn = ns.known[name]
             r.name = name
-            r:SetChecked(ns.SavedNames()[name] and true or false)
+            r.check:SetChecked(ns.SavedNames()[name] and true or false)
             r.label:SetText(ns.DisplayName(name))
             local tex = ns.IconOf(btn)
-            if tex then r.icon:SetTexture(tex) r.icon:Show() else r.icon:Hide() end
+            r.icon:SetTexture(tex)
+            r.icon:SetShown(tex ~= nil)
             if not btn then
                 r.state:SetText("(not loaded)")
             elseif not btn:IsShown() then
@@ -197,12 +232,9 @@ local function CreatePanel()
             else
                 r.state:SetText("(on the minimap)")
             end
-            r:Show() r.icon:SetShown(tex ~= nil) r.label:Show() r.state:Show()
+            r:Show()
         end
-        for i = #names + 1, #rows do
-            rows[i]:Hide() rows[i].icon:Hide() rows[i].label:Hide() rows[i].state:Hide()
-            rows[i].up:Hide() rows[i].down:Hide()
-        end
+        for i = #names + 1, #rows do rows[i]:Hide() end
         empty:SetShown(#names == 0)
         content:SetHeight(math.max(ROW, #names * ROW))
     end

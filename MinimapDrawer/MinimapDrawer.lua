@@ -16,7 +16,7 @@ local captured = {}   -- button -> saved state (parent, points, ...) to put it b
 local hooked = {}     -- button -> true once our OnShow/OnHide/OnClick hooks are on
 ns.known = {}         -- name -> button, every candidate seen this session
 
-local ICON = "Interface\\AddOns\\MinimapDrawer\\img\\icon"
+local BUTTON_ART = "Interface\\AddOns\\MinimapDrawer\\img\\button"   -- logo without its ring
 local CELL = 36       -- grid cell size of the drawer
 local PAD = 8
 
@@ -121,18 +121,13 @@ function ns.OrderedNames()
     return names
 end
 
--- Move a button in the order: delta -1 / +1, or "top" / "bottom"
-function ns.Move(name, delta)
+-- Put a button at position j of the order (settings page drag and drop)
+function ns.MoveTo(name, j)
     local names = ns.OrderedNames()
-    local i
-    for k, n in ipairs(names) do if n == name then i = k end end
-    if not i then return end
-    table.remove(names, i)
-    local j
-    if delta == "top" then j = 1
-    elseif delta == "bottom" then j = #names + 1
-    else j = math.max(1, math.min(#names + 1, i + delta)) end
-    table.insert(names, j, name)
+    for k, n in ipairs(names) do
+        if n == name then table.remove(names, k) break end
+    end
+    table.insert(names, math.max(1, math.min(#names + 1, j)), name)
     db.order = names
     QueueLayout()
 end
@@ -345,6 +340,7 @@ function ns.Scan()
     if lib and lib.GetButtonList then
         for _, name in ipairs(lib:GetButtonList()) do Consider(lib:GetMinimapButton(name)) end
     end
+    if ns.UpdateFade then ns.UpdateFade() end
     if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
@@ -389,6 +385,45 @@ function ns.ToggleDrawer()
     end
 end
 
+-- ---------------------------------------------------------------- hide like the other buttons
+-- With LibDBIcon "show on mouseover" (what Leatrix Plus "Hide addon buttons" turns on) the
+-- other buttons stay invisible until the mouse is over the minimap. Ours follows (option "fade").
+
+local fader
+
+local function OthersHide()
+    local lib = LDBI()
+    if not (lib and lib.objects) then return false end
+    for _, b in pairs(lib.objects) do
+        local s = captured[b]
+        if (s and s.showOnMouseover) or (not s and b.showOnMouseover) then return true end
+    end
+    return false
+end
+
+local function Hovered()
+    local ok, over = pcall(function()
+        return Minimap:IsMouseOver() or toggle:IsMouseOver() or drawer:IsShown()
+    end)
+    return not ok or over
+end
+
+local function FadeIn()
+    if not fader then return end
+    fader:Stop()
+    toggle:SetAlpha(1)
+end
+
+local function FadeOutLater()
+    if fader and db.fade and OthersHide() and not Hovered() then fader:Play() end
+end
+
+function ns.UpdateFade()
+    if not fader then return end
+    fader:Stop()
+    toggle:SetAlpha((db.fade and OthersHide() and not Hovered()) and 0 or 1)
+end
+
 local function CreateToggle()
     -- Deliberately NOT a child of Minimap: minimap addons (Leatrix Plus "replace non-standard
     -- buttons") hide every named Minimap child button and make their own copy of it.
@@ -404,25 +439,28 @@ local function CreateToggle()
     toggle:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     toggle:RegisterForDrag("LeftButton")
     toggle:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    -- same look as LibDBIcon buttons (client with the addon compartment): 50px tracking
+    -- border, 24px dark disc, 18px icon (ring-less art: img\button), all centred
     local bg = toggle:CreateTexture(nil, "BACKGROUND")
     bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-    bg:SetSize(22, 22)
-    bg:SetPoint("TOPLEFT", 5, -4)
+    bg:SetSize(24, 24)
+    bg:SetPoint("CENTER")
     local icon = toggle:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture(ICON)
-    icon:SetSize(21, 21)
-    icon:SetPoint("TOPLEFT", 5, -5)
+    icon:SetTexture(BUTTON_ART)
+    icon:SetSize(18, 18)
+    icon:SetPoint("CENTER")
+    icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
     toggle.icon = icon
     local border = toggle:CreateTexture(nil, "OVERLAY")
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-    border:SetSize(53, 53)
+    border:SetSize(50, 50)
     border:SetPoint("TOPLEFT")
 
     toggle:SetScript("OnClick", function(_, mouse)
         if mouse == "RightButton" then ns.OpenSettings() else ns.ToggleDrawer() end
     end)
-    toggle:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 6, -6) end)
-    toggle:SetScript("OnMouseUp", function() icon:SetPoint("TOPLEFT", 5, -5) end)
+    toggle:SetScript("OnMouseDown", function() icon:SetTexCoord(0, 1, 0, 1) end)
+    toggle:SetScript("OnMouseUp", function() icon:SetTexCoord(0.05, 0.95, 0.05, 0.95) end)
     toggle:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText("Minimap Drawer")
@@ -433,8 +471,25 @@ local function CreateToggle()
         GameTooltip:AddLine("|cffffd200Right-click|r settings", 0.8, 0.8, 0.8)
         if not db.lock then GameTooltip:AddLine("|cffffd200Drag|r move", 0.8, 0.8, 0.8) end
         GameTooltip:Show()
+        FadeIn()
     end)
-    toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    toggle:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+        FadeOutLater()
+    end)
+
+    -- same timing as LibDBIcon: fade out 1s after the mouse leaves, over 0.2s
+    fader = toggle:CreateAnimationGroup()
+    local anim = fader:CreateAnimation("Alpha")
+    anim:SetFromAlpha(1)
+    anim:SetToAlpha(0)
+    anim:SetDuration(0.2)
+    anim:SetStartDelay(1)
+    fader:SetToFinalAlpha(true)
+    Minimap:HookScript("OnEnter", FadeIn)
+    Minimap:HookScript("OnLeave", FadeOutLater)
+    drawer:HookScript("OnShow", FadeIn)
+    drawer:HookScript("OnHide", FadeOutLater)
 
     toggle:SetScript("OnDragStart", function(self)
         if db.lock then return end
@@ -464,6 +519,8 @@ ns.OPTIONS = {
     { key = "closeOnLeave", label = "Close the drawer when the mouse leaves it",
       tip = "Closes about a second after the mouse leaves the drawer. Escape always closes it." },
     { key = "background",   label = "Show a background and border behind the buttons" },
+    { key = "fade",         label = "Hide the drawer button like the other addon buttons",
+      tip = "When your other minimap buttons only show while the mouse is over the minimap\n(Leatrix Plus \"Hide addon buttons\"), the drawer button does the same." },
     { key = "lock",         label = "Lock the drawer button",
       tip = "Off: drag the drawer button around the minimap." },
 }
@@ -474,6 +531,7 @@ function ns.Set(key, value)
     db[key] = value
     if key == "columns" then QueueLayout() end
     if key == "background" and drawer then drawer.bg:SetShown(value) end
+    if key == "fade" then ns.UpdateFade() end
 end
 
 function ns.SetAll(on)
@@ -551,6 +609,7 @@ events:SetScript("OnEvent", function(self, event, arg1)
         if db.closeOnLeave == nil then db.closeOnLeave = false end
         if db.lock == nil then db.lock = false end
         if db.background == nil then db.background = false end
+        if db.fade == nil then db.fade = true end
         ns.CreateOptions()
     elseif event == "PLAYER_LOGIN" then
         CreateDrawer()
@@ -558,6 +617,21 @@ events:SetScript("OnEvent", function(self, event, arg1)
         local lib = LDBI()
         if lib and lib.RegisterCallback then
             pcall(lib.RegisterCallback, ns, "LibDBIcon_IconCreated", function() QueueScan(0.1) end)
+        end
+        -- Leatrix Plus / others switch "show on mouseover" on and off through LibDBIcon: remember it
+        -- for buttons in the drawer (they stay visible there) and let our button follow it
+        if lib and lib.ShowOnEnter then
+            hooksecurefunc(lib, "ShowOnEnter", function(_, name, value)
+                local b = lib:GetMinimapButton(name)
+                local s = b and captured[b]
+                if s then
+                    s.showOnMouseover = value
+                    b.showOnMouseover = false
+                    if b.fadeOut then pcall(b.fadeOut.Stop, b.fadeOut) end
+                    b:SetAlpha(1)
+                end
+                ns.UpdateFade()
+            end)
         end
         -- addons create their buttons at different times after login
         ns.Scan()
