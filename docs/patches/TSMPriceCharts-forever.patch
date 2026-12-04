@@ -13,6 +13,18 @@ index 71ff63b..7c8d070 100644
      else
          bar:SetVertexColor(color[1], color[2], color[3], 0.12)
          top:SetVertexColor(color[1], color[2], color[3], 0.15)
+diff --git TSMPriceCharts/Database.lua TSMPriceCharts/Database.lua
+index 57fb8e4..ae8836f 100644
+--- TSMPriceCharts/Database.lua
++++ TSMPriceCharts/Database.lua
+@@ -7,6 +7,7 @@ local DEFAULT_SETTINGS = {
+     retentionDays = 90,
+     sweepCleanupOffered = false,
+     tooltipEnabled = true,
++    tooltipChart = true,
+     tooltipSources = {
+         LiveScanMinBuyout = true,
+         ScanFloor = true,
 diff --git TSMPriceCharts/ScanObserver.lua TSMPriceCharts/ScanObserver.lua
 index 0c9206b..25dd298 100644
 --- TSMPriceCharts/ScanObserver.lua
@@ -430,7 +442,7 @@ index 7861ded..21db849 100644
  ## OptionalDeps: TradeSkillMaster_AppHelper
  ## SavedVariables: TSMPriceChartsDB
 diff --git TSMPriceCharts/UI.lua TSMPriceCharts/UI.lua
-index 3df2422..9d20150 100644
+index 3df2422..1a8d2e8 100644
 --- TSMPriceCharts/UI.lua
 +++ TSMPriceCharts/UI.lua
 @@ -567,7 +567,6 @@ function UI:Initialize()
@@ -457,9 +469,67 @@ index 3df2422..9d20150 100644
      favoriteSearchScrollbar:SetScript("OnValueChanged", function(_, value)
          local offset = math.max(0, math.floor((tonumber(value) or 0) + 0.5))
          if offset ~= UI.favoriteSearchOffset then
-@@ -1478,17 +1475,31 @@ local sectionAdded = setmetatable({}, { __mode = "k" })
+@@ -1477,20 +1474,96 @@ local sectionAdded = setmetatable({}, { __mode = "k" })
+ -- Post-hooks only. The shared tooltip belongs to Blizzard, and OnTooltipSetItem
  -- fires more than once for a single showing, so the section is added at most once
  -- per fill and forgotten when the tooltip is emptied.
++local TOOLTIP_CHART_HEIGHT = 140
++local TOOLTIP_CHART_MIN_WIDTH = 320
++local TOOLTIP_CHART_DAYS = 30
++local tooltipCharts = {}
++
++-- Tooltip geometry can come back as a secret value on WoW Forever.
++local function PlainNumber(value)
++    if type(issecretvalue) == "function" and issecretvalue(value) then return nil end
++    return type(value) == "number" and value or nil
++end
++
++-- A small copy of the main chart hung under the item tooltip: the last 30 days
++-- of daily closes for the sources chosen for tooltips. It is a separate frame
++-- anchored to the tooltip rather than drawn inside it, so the tooltip's own
++-- layout is untouched.
++function UI:ShowTooltipChart(tooltip, itemString)
++    local settings = Addon.DB:GetSettings()
++    if not settings.tooltipChart or not Addon.Chart then return end
++    local chart = tooltipCharts[tooltip]
++    if not chart then
++        chart = Addon.Chart:Create(UIParent)
++        -- Display only: no hover readout or right-click delete under a tooltip.
++        chart:EnableMouse(false)
++        chart:SetScript("OnEnter", nil)
++        chart:SetScript("OnLeave", nil)
++        chart:SetFrameStrata("TOOLTIP")
++        chart:Hide()
++        tooltipCharts[tooltip] = chart
++    end
++    chart:SetFrameLevel((PlainNumber(tooltip:GetFrameLevel()) or 1) + 5)
++    chart:SetSize(math.max(TOOLTIP_CHART_MIN_WIDTH, PlainNumber(tooltip:GetWidth()) or 0), TOOLTIP_CHART_HEIGHT)
++    chart:ClearAllPoints()
++    local bottom = PlainNumber(tooltip:GetBottom())
++    if bottom and bottom < TOOLTIP_CHART_HEIGHT + 4 then
++        chart:SetPoint("BOTTOMLEFT", tooltip, "TOPLEFT", 0, 2)
++    else
++        chart:SetPoint("TOPLEFT", tooltip, "BOTTOMLEFT", 0, -2)
++    end
++    local ok, result = pcall(chart.Draw, chart, itemString, settings.tooltipSources, TOOLTIP_CHART_DAYS, false)
++    if not ok or not result then
++        chart:Hide()
++        return
++    end
++    -- Six date labels crowd a tooltip-sized plot; keep the start, middle and end.
++    for index, label in ipairs(chart.timeLabels) do
++        if index == 2 or index == 3 or index == 5 then
++            label:Hide()
++        end
++    end
++    chart:Show()
++end
++
++function UI:HideTooltipChart(tooltip)
++    local chart = tooltipCharts[tooltip]
++    if chart then chart:Hide() end
++end
++
  function UI:HookItemTooltips()
 +    local function OnItem(self)
 +        if sectionAdded[self] then return end
@@ -468,6 +538,7 @@ index 3df2422..9d20150 100644
 +        if itemString and UI:AddItemTooltipSection(self, itemString) then
 +            sectionAdded[self] = true
 +            self:Show()
++            UI:ShowTooltipChart(self, itemString)
 +        end
 +    end
 +    -- WoW Forever has no OnTooltipSetItem script; item tooltips are filled
@@ -497,8 +568,14 @@ index 3df2422..9d20150 100644
 +            end
              tooltip:HookScript("OnTooltipCleared", function(self)
                  sectionAdded[self] = nil
++                UI:HideTooltipChart(self)
++            end)
++            tooltip:HookScript("OnHide", function(self)
++                UI:HideTooltipChart(self)
              end)
-@@ -1614,6 +1625,9 @@ function UI:AcceptCursorItem()
+         end
+     end
+@@ -1614,6 +1687,9 @@ function UI:AcceptCursorItem()
  end
  
  function UI:OnItemClick(row, mouseButton)
@@ -508,7 +585,7 @@ index 3df2422..9d20150 100644
      if not row.itemString then return end
      if IsShiftKeyDown() then
          local item = Addon.DB:GetRealmData().items[row.itemString]
-@@ -1639,18 +1653,156 @@ function UI:GetVisibleItems()
+@@ -1639,18 +1715,156 @@ function UI:GetVisibleItems()
      return filtered
  end
  
@@ -671,7 +748,7 @@ index 3df2422..9d20150 100644
      end
      if not position then return end
      local visible = self:ItemRowCapacity()
-@@ -1664,7 +1816,7 @@ function UI:ScrollItemIntoView(itemString)
+@@ -1664,7 +1878,7 @@ function UI:ScrollItemIntoView(itemString)
  end
  
  function UI:RefreshItems()
@@ -680,7 +757,7 @@ index 3df2422..9d20150 100644
      local visible = self:ItemRowCapacity()
      self.itemOffset = math.min(self.itemOffset, math.max(0, #items - visible))
      if self.itemScrollbar then
-@@ -1674,13 +1826,31 @@ function UI:RefreshItems()
+@@ -1674,13 +1888,31 @@ function UI:RefreshItems()
          self.itemScrollbar:SetShown(maximum > 0)
      end
      for index, row in ipairs(self.itemRows) do
@@ -715,7 +792,7 @@ index 3df2422..9d20150 100644
              row.favoriteButton.icon:SetTexCoord(80 / 256, 98 / 256, 40 / 256, 58 / 256)
              row.favoriteButton.icon:SetVertexColor(1, 0.82, 0.10, 1)
              row.favoriteButton:SetShown(item.favorite and true or false)
-@@ -1690,6 +1860,7 @@ function UI:RefreshItems()
+@@ -1690,6 +1922,7 @@ function UI:RefreshItems()
              row:Show()
          else
              row.itemString = nil
@@ -723,7 +800,7 @@ index 3df2422..9d20150 100644
              row.deleteButton:Hide()
              row.favoriteButton:Hide()
              row:Hide()
-@@ -1698,8 +1869,13 @@ function UI:RefreshItems()
+@@ -1698,8 +1931,13 @@ function UI:RefreshItems()
      if self.selectedItem and not Addon.DB:IsTracked(self.selectedItem) then
          self.selectedItem = nil
      end
@@ -739,7 +816,7 @@ index 3df2422..9d20150 100644
      end
  end
  
-@@ -2063,7 +2239,6 @@ function UI:CreateOverview(content)
+@@ -2063,7 +2301,6 @@ function UI:CreateOverview(content)
      scrollbar:SetWidth(16)
      scrollbar:SetMinMaxValues(0, 0)
      scrollbar:SetValueStep(1)
@@ -747,3 +824,16 @@ index 3df2422..9d20150 100644
      scrollbar:SetScript("OnValueChanged", function(_, value)
          local offset = math.floor((tonumber(value) or 0) + 0.5)
          if offset ~= UI.overviewOffset then
+@@ -2685,6 +2922,12 @@ function UI:CreateSettingsPanel()
+             end,
+         })
+     end
++    table.insert(toggles, tooltipRow + #Addon.SOURCES + 1, {
++        label = "     Price chart (last 30 days) under tooltips",
++        hidden = function() return not Addon.DB:GetSettings().tooltipEnabled end,
++        get = function() return Addon.DB:GetSettings().tooltipChart end,
++        set = function(value) Addon.DB:GetSettings().tooltipChart = value and true or false end,
++    })
+     for index, option in ipairs(toggles) do
+         local row = CreateFrame("Button", nil, panel)
+         row:SetHeight(22)
