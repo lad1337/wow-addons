@@ -320,6 +320,26 @@ index 0c9206b..25dd298 100644
          hooksecurefunc("QueryAuctionItems", function(...)
              Observer:OnQuery(...)
          end)
+diff --git TSMPriceCharts/TSMIntegration.lua TSMPriceCharts/TSMIntegration.lua
+index b6468ca..b8079f9 100644
+--- TSMPriceCharts/TSMIntegration.lua
++++ TSMPriceCharts/TSMIntegration.lua
+@@ -812,6 +812,15 @@ function Integration:SetAllGroupsSelected(selected)
+     self:SyncSelectedFavoriteSearches()
+ end
+ 
++-- The TSM group an item sits in, or nil when it is in none.
++function Integration:GetItemGroupPath(itemString)
++    if not TSM_API or type(TSM_API.GetGroupPathByItem) ~= "function" then
++        return nil
++    end
++    local ok, path = pcall(TSM_API.GetGroupPathByItem, itemString)
++    return ok and type(path) == "string" and path ~= "" and path or nil
++end
++
+ function Integration:GetGroupItems(groupPath, includeSubgroups)
+     local result = {}
+     if not TSM_API or type(TSM_API.GetGroupItems) ~= "function" then
 diff --git TSMPriceCharts/TSMPriceCharts.toc TSMPriceCharts/TSMPriceCharts.toc
 index 7861ded..21db849 100644
 --- TSMPriceCharts/TSMPriceCharts.toc
@@ -340,7 +360,7 @@ index 7861ded..21db849 100644
  ## OptionalDeps: TradeSkillMaster_AppHelper
  ## SavedVariables: TSMPriceChartsDB
 diff --git TSMPriceCharts/UI.lua TSMPriceCharts/UI.lua
-index 3df2422..00ce37b 100644
+index 3df2422..9d20150 100644
 --- TSMPriceCharts/UI.lua
 +++ TSMPriceCharts/UI.lua
 @@ -567,7 +567,6 @@ function UI:Initialize()
@@ -408,7 +428,248 @@ index 3df2422..00ce37b 100644
              tooltip:HookScript("OnTooltipCleared", function(self)
                  sectionAdded[self] = nil
              end)
-@@ -2063,7 +2074,6 @@ function UI:CreateOverview(content)
+@@ -1614,6 +1625,9 @@ function UI:AcceptCursorItem()
+ end
+ 
+ function UI:OnItemClick(row, mouseButton)
++    if row.groupPath then
++        return self:ToggleItemListGroup(row.groupPath)
++    end
+     if not row.itemString then return end
+     if IsShiftKeyDown() then
+         local item = Addon.DB:GetRealmData().items[row.itemString]
+@@ -1639,18 +1653,156 @@ function UI:GetVisibleItems()
+     return filtered
+ end
+ 
++-- Collapse-state key for the "Not in a group" header; not a real group path.
++local UNGROUPED = "<not in a group>"
++
++local function ParentGroupPath(path)
++    return string.match(path, "^(.*)`[^`]+$")
++end
++
++-- Orders group paths the way TSM's tree shows them: parent before its children,
++-- siblings by name. Sorting the formatted strings would put "A B" between "A"
++-- and "A->B" and split a parent from its children.
++local function CompareGroupPaths(a, b)
++    local aParts, bParts = { strsplit("`", a) }, { strsplit("`", b) }
++    for index = 1, math.min(#aParts, #bParts) do
++        local aPart, bPart = strlower(aParts[index]), strlower(bParts[index])
++        if aPart ~= bPart then
++            return aPart < bPart
++        end
++    end
++    return #aParts < #bParts
++end
++
++-- The tracked list as display rows: pinned items first, then items nested under
++-- their TSM groups like TSM's own tree, then items in no group. Without any
++-- grouped item the list stays flat, exactly as before.
++function UI:GetItemListRows()
++    local items = self:GetVisibleItems()
++    local filtering = (self.itemFilterText or "") ~= ""
++    local settings = Addon.DB:GetSettings()
++    settings.collapsedListGroups = settings.collapsedListGroups or {}
++    local collapsed = settings.collapsedListGroups
++
++    local rows, pinned, byGroup, groupCount = {}, {}, {}, {}
++    local anyGrouped = false
++    for _, item in ipairs(items) do
++        if item.favorite then
++            table.insert(pinned, item)
++        else
++            local path = Addon.TSM:GetItemGroupPath(item.itemString)
++            if path then anyGrouped = true end
++            path = path or UNGROUPED
++            byGroup[path] = byGroup[path] or {}
++            table.insert(byGroup[path], item)
++        end
++    end
++    for _, item in ipairs(pinned) do
++        table.insert(rows, { item = item, depth = 0 })
++    end
++    if not anyGrouped then
++        for _, item in ipairs(byGroup[UNGROUPED] or {}) do
++            table.insert(rows, { item = item, depth = 0 })
++        end
++        return rows
++    end
++
++    -- Every group holding a tracked item, plus its ancestors, with item counts
++    -- that include subgroups.
++    local paths, seen = {}, {}
++    for path, groupItems in pairs(byGroup) do
++        if path ~= UNGROUPED then
++            local current = path
++            while current do
++                groupCount[current] = (groupCount[current] or 0) + #groupItems
++                if not seen[current] then
++                    seen[current] = true
++                    table.insert(paths, current)
++                end
++                current = ParentGroupPath(current)
++            end
++        end
++    end
++    table.sort(paths, CompareGroupPaths)
++    for _, path in ipairs(paths) do
++        local hidden = false
++        if not filtering then
++            local parent = ParentGroupPath(path)
++            while parent do
++                if collapsed[parent] then
++                    hidden = true
++                    break
++                end
++                parent = ParentGroupPath(parent)
++            end
++        end
++        if not hidden then
++            local depth = Addon.TSM:GetGroupDepth(path) - 1
++            local isCollapsed = collapsed[path] and not filtering
++            table.insert(rows, {
++                groupPath = path,
++                depth = depth,
++                name = Addon.TSM:GetGroupName(path),
++                count = groupCount[path],
++                collapsed = isCollapsed,
++            })
++            if not isCollapsed then
++                for _, item in ipairs(byGroup[path] or {}) do
++                    table.insert(rows, { item = item, depth = depth + 1 })
++                end
++            end
++        end
++    end
++    if byGroup[UNGROUPED] then
++        local isCollapsed = collapsed[UNGROUPED] and not filtering
++        table.insert(rows, {
++            groupPath = UNGROUPED,
++            depth = 0,
++            name = "Not in a group",
++            count = #byGroup[UNGROUPED],
++            collapsed = isCollapsed,
++        })
++        if not isCollapsed then
++            for _, item in ipairs(byGroup[UNGROUPED]) do
++                table.insert(rows, { item = item, depth = 1 })
++            end
++        end
++    end
++    return rows
++end
++
++function UI:ToggleItemListGroup(path)
++    local settings = Addon.DB:GetSettings()
++    settings.collapsedListGroups = settings.collapsedListGroups or {}
++    settings.collapsedListGroups[path] = not settings.collapsedListGroups[path] or nil
++    self:RefreshItems()
++end
++
+ -- Brings an item into view without moving the list when it is already there.
+ -- Selecting from the overview otherwise left the list wherever it happened to be
+ -- and the newly selected row out of sight.
+ function UI:ScrollItemIntoView(itemString)
+     if not itemString or not self.itemRows then return end
+-    local items = self:GetVisibleItems()
+-    local position
+-    for index, item in ipairs(items) do
+-        if item.itemString == itemString then
+-            position = index
+-            break
++    local function Find(rows)
++        for index, row in ipairs(rows) do
++            if row.item and row.item.itemString == itemString then
++                return index
++            end
++        end
++    end
++    local items = self:GetItemListRows()
++    local position = Find(items)
++    if not position then
++        -- Hidden inside a collapsed group: open the groups leading to it.
++        local collapsed = Addon.DB:GetSettings().collapsedListGroups or {}
++        local path = Addon.TSM:GetItemGroupPath(itemString)
++        collapsed[UNGROUPED] = nil
++        while path do
++            collapsed[path] = nil
++            path = ParentGroupPath(path)
+         end
++        items = self:GetItemListRows()
++        position = Find(items)
+     end
+     if not position then return end
+     local visible = self:ItemRowCapacity()
+@@ -1664,7 +1816,7 @@ function UI:ScrollItemIntoView(itemString)
+ end
+ 
+ function UI:RefreshItems()
+-    local items = self:GetVisibleItems()
++    local items = self:GetItemListRows()
+     local visible = self:ItemRowCapacity()
+     self.itemOffset = math.min(self.itemOffset, math.max(0, #items - visible))
+     if self.itemScrollbar then
+@@ -1674,13 +1826,31 @@ function UI:RefreshItems()
+         self.itemScrollbar:SetShown(maximum > 0)
+     end
+     for index, row in ipairs(self.itemRows) do
+-        local item = index <= visible and items[self.itemOffset + index] or nil
+-        if item then
++        local entry = index <= visible and items[self.itemOffset + index] or nil
++        local item = entry and entry.item
++        local indent = entry and (entry.depth or 0) * 12 or 0
++        if entry and entry.groupPath then
++            row.itemString = nil
++            row.groupPath = entry.groupPath
++            row.deleteButton:Hide()
++            row.favoriteButton:Hide()
++            row.selected:Hide()
++            row.text:SetText(string.format("%s %s |cff8a949e(%d)|r",
++                entry.collapsed and "|cff8a949e+|r" or "|cff8a949e-|r",
++                "|cff00ff98" .. tostring(entry.name) .. "|r", entry.count or 0))
++            row.text:ClearAllPoints()
++            row.text:SetPoint("LEFT", 7 + indent, 0)
++            row.text:SetPoint("RIGHT", -27, 0)
++            row:Show()
++        elseif item then
++            row.groupPath = nil
+             row.itemString = item.itemString
+             row.text:SetText(item.name)
+             row.text:ClearAllPoints()
+-            row.text:SetPoint("LEFT", item.favorite and 29 or 7, 0)
++            row.text:SetPoint("LEFT", (item.favorite and 29 or 7) + indent, 0)
+             row.text:SetPoint("RIGHT", -27, 0)
++            row.favoriteButton:ClearAllPoints()
++            row.favoriteButton:SetPoint("LEFT", 3 + indent, 0)
+             row.favoriteButton.icon:SetTexCoord(80 / 256, 98 / 256, 40 / 256, 58 / 256)
+             row.favoriteButton.icon:SetVertexColor(1, 0.82, 0.10, 1)
+             row.favoriteButton:SetShown(item.favorite and true or false)
+@@ -1690,6 +1860,7 @@ function UI:RefreshItems()
+             row:Show()
+         else
+             row.itemString = nil
++            row.groupPath = nil
+             row.deleteButton:Hide()
+             row.favoriteButton:Hide()
+             row:Hide()
+@@ -1698,8 +1869,13 @@ function UI:RefreshItems()
+     if self.selectedItem and not Addon.DB:IsTracked(self.selectedItem) then
+         self.selectedItem = nil
+     end
+-    if not self.selectedItem and items[1] then
+-        self.selectedItem = items[1].itemString
++    if not self.selectedItem then
++        for _, entry in ipairs(items) do
++            if entry.item then
++                self.selectedItem = entry.item.itemString
++                break
++            end
++        end
+     end
+ end
+ 
+@@ -2063,7 +2239,6 @@ function UI:CreateOverview(content)
      scrollbar:SetWidth(16)
      scrollbar:SetMinMaxValues(0, 0)
      scrollbar:SetValueStep(1)
