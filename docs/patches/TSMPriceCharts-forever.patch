@@ -339,3 +339,39 @@ index 7861ded..21db849 100644
  ## Dependencies: TradeSkillMaster
  ## OptionalDeps: TradeSkillMaster_AppHelper
  ## SavedVariables: TSMPriceChartsDB
+diff --git TSMPriceCharts/UI.lua TSMPriceCharts/UI.lua
+index 3df2422..62ac9ba 100644
+--- TSMPriceCharts/UI.lua
++++ TSMPriceCharts/UI.lua
+@@ -567,7 +567,6 @@ function UI:Initialize()
+     itemScrollbar:SetWidth(16)
+     itemScrollbar:SetMinMaxValues(0, 0)
+     itemScrollbar:SetValueStep(1)
+-    itemScrollbar:SetValue(0)
+     itemScrollbar:SetScript("OnValueChanged", function(_, value)
+         local offset = math.floor((tonumber(value) or 0) + 0.5)
+         if offset ~= UI.itemOffset then
+@@ -1157,7 +1156,6 @@ function UI:CreateGroupPicker()
+     groupScrollbar:SetPoint("BOTTOMRIGHT", picker, "BOTTOMRIGHT", -5, 22)
+     groupScrollbar:SetMinMaxValues(0, 0)
+     groupScrollbar:SetValueStep(1)
+-    groupScrollbar:SetValue(0)
+     groupScrollbar:SetScript("OnValueChanged", function(_, value)
+         local offset = math.max(0, math.floor((tonumber(value) or 0) + 0.5))
+         if offset ~= UI.groupOffset then
+@@ -1248,7 +1246,6 @@ function UI:CreateFavoriteSearchPicker()
+     favoriteSearchScrollbar:SetPoint("BOTTOMRIGHT", picker, "BOTTOMRIGHT", -5, 22)
+     favoriteSearchScrollbar:SetMinMaxValues(0, 0)
+     favoriteSearchScrollbar:SetValueStep(1)
+-    favoriteSearchScrollbar:SetValue(0)
+     favoriteSearchScrollbar:SetScript("OnValueChanged", function(_, value)
+         local offset = math.max(0, math.floor((tonumber(value) or 0) + 0.5))
+         if offset ~= UI.favoriteSearchOffset then
+@@ -2063,7 +2060,6 @@ function UI:CreateOverview(content)
+     scrollbar:SetWidth(16)
+     scrollbar:SetMinMaxValues(0, 0)
+     scrollbar:SetValueStep(1)
+-    scrollbar:SetValue(0)
+     scrollbar:SetScript("OnValueChanged", function(_, value)
+         local offset = math.floor((tonumber(value) or 0) + 0.5)
+         if offset ~= UI.overviewOffset then
