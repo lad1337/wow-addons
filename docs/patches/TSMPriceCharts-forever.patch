@@ -442,7 +442,7 @@ index 7861ded..21db849 100644
  ## OptionalDeps: TradeSkillMaster_AppHelper
  ## SavedVariables: TSMPriceChartsDB
 diff --git TSMPriceCharts/UI.lua TSMPriceCharts/UI.lua
-index 3df2422..1a8d2e8 100644
+index 3df2422..0712474 100644
 --- TSMPriceCharts/UI.lua
 +++ TSMPriceCharts/UI.lua
 @@ -567,7 +567,6 @@ function UI:Initialize()
@@ -469,6 +469,64 @@ index 3df2422..1a8d2e8 100644
      favoriteSearchScrollbar:SetScript("OnValueChanged", function(_, value)
          local offset = math.max(0, math.floor((tonumber(value) or 0) + 0.5))
          if offset ~= UI.favoriteSearchOffset then
+@@ -1414,6 +1411,7 @@ function UI:BuildTooltipLines(itemString)
+                     label = source.label,
+                     price = Addon:FormatMoney(latest),
+                     scanned = scannedAt and date("%Y-%m-%d %H:%M", scannedAt) or "",
++                    scannedAt = scannedAt,
+                     changes = changes,
+                     color = source.color,
+                 })
+@@ -1443,29 +1441,28 @@ function UI:AddItemTooltipSection(tooltip, itemString)
+     if #lines == 0 then
+         return false
+     end
+-    tooltip:AddLine(" ")
+-    tooltip:AddLine("TSM Price Charts", 0.0, 1.0, 0.6)
+-    tooltip:AddLine(" ")
+-    for index, line in ipairs(lines) do
+-        if index > 1 then
+-            tooltip:AddLine(" ")
++    -- Compact: a header carrying the newest reading's time, then one line per
++    -- source. The chart under the tooltip shows the longer movement, so only
++    -- 1D and 1W are spelled out unless that chart is switched off.
++    local newest
++    for _, line in ipairs(lines) do
++        if line.scannedAt and (not newest or line.scannedAt > newest) then
++            newest = line.scannedAt
+         end
+-        tooltip:AddDoubleLine(line.label, line.price,
++    end
++    tooltip:AddDoubleLine("TSM Price Charts", newest and date("%m-%d %H:%M", newest) or " ",
++        0.0, 1.0, 0.6, 0.55, 0.58, 0.63)
++    local changeCount = Addon.DB:GetSettings().tooltipChart and 2 or 4
++    for _, line in ipairs(lines) do
++        local right = line.price
++        for index = 1, changeCount do
++            if line.changes[index] then
++                right = right .. "   " .. line.changes[index]
++            end
++        end
++        tooltip:AddDoubleLine(line.label, right,
+             line.color[1], line.color[2], line.color[3], 1, 1, 1)
+-        -- Two ranges to a line, through the tooltip's own two columns. The font
+-        -- is proportional, so padding with spaces cannot line anything up; this
+-        -- is the only way the figures sit under each other across sources. When
+-        -- the reading was taken sits beside the first pair, where the eye is
+-        -- already going, rather than on a line of its own.
+-        tooltip:AddDoubleLine(line.scanned,
+-            (line.changes[1] or " ") .. "     " .. (line.changes[2] or " "),
+-            0.55, 0.58, 0.63, 1, 1, 1)
+-        tooltip:AddDoubleLine(" ",
+-            (line.changes[3] or " ") .. "     " .. (line.changes[4] or " "),
+-            0.55, 0.58, 0.63, 1, 1, 1)
+-    end
+-    -- The last line otherwise sits hard against the tooltip's bottom edge.
+-    tooltip:AddLine(" ")
++    end
+     return true
+ end
+ 
 @@ -1477,20 +1474,96 @@ local sectionAdded = setmetatable({}, { __mode = "k" })
  -- Post-hooks only. The shared tooltip belongs to Blizzard, and OnTooltipSetItem
  -- fires more than once for a single showing, so the section is added at most once
@@ -585,7 +643,7 @@ index 3df2422..1a8d2e8 100644
      if not row.itemString then return end
      if IsShiftKeyDown() then
          local item = Addon.DB:GetRealmData().items[row.itemString]
-@@ -1639,18 +1715,156 @@ function UI:GetVisibleItems()
+@@ -1639,19 +1715,157 @@ function UI:GetVisibleItems()
      return filtered
  end
  
@@ -730,8 +788,8 @@ index 3df2422..1a8d2e8 100644
 +            if row.item and row.item.itemString == itemString then
 +                return index
 +            end
-+        end
-+    end
+         end
+     end
 +    local items = self:GetItemListRows()
 +    local position = Find(items)
 +    if not position then
@@ -742,12 +800,13 @@ index 3df2422..1a8d2e8 100644
 +        while path do
 +            collapsed[path] = nil
 +            path = ParentGroupPath(path)
-         end
++        end
 +        items = self:GetItemListRows()
 +        position = Find(items)
-     end
++    end
      if not position then return end
      local visible = self:ItemRowCapacity()
+     local offset = self.itemOffset or 0
 @@ -1664,7 +1878,7 @@ function UI:ScrollItemIntoView(itemString)
  end
  
