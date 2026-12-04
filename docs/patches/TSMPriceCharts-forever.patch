@@ -340,7 +340,7 @@ index 7861ded..21db849 100644
  ## OptionalDeps: TradeSkillMaster_AppHelper
  ## SavedVariables: TSMPriceChartsDB
 diff --git TSMPriceCharts/UI.lua TSMPriceCharts/UI.lua
-index 3df2422..62ac9ba 100644
+index 3df2422..00ce37b 100644
 --- TSMPriceCharts/UI.lua
 +++ TSMPriceCharts/UI.lua
 @@ -567,7 +567,6 @@ function UI:Initialize()
@@ -367,7 +367,48 @@ index 3df2422..62ac9ba 100644
      favoriteSearchScrollbar:SetScript("OnValueChanged", function(_, value)
          local offset = math.max(0, math.floor((tonumber(value) or 0) + 0.5))
          if offset ~= UI.favoriteSearchOffset then
-@@ -2063,7 +2060,6 @@ function UI:CreateOverview(content)
+@@ -1478,17 +1475,31 @@ local sectionAdded = setmetatable({}, { __mode = "k" })
+ -- fires more than once for a single showing, so the section is added at most once
+ -- per fill and forgotten when the tooltip is emptied.
+ function UI:HookItemTooltips()
++    local function OnItem(self)
++        if sectionAdded[self] then return end
++        local _, link = self:GetItem()
++        local itemString = type(link) == "string" and Addon.TSM:ToItemString(link) or nil
++        if itemString and UI:AddItemTooltipSection(self, itemString) then
++            sectionAdded[self] = true
++            self:Show()
++        end
++    end
++    -- WoW Forever has no OnTooltipSetItem script; item tooltips are filled
++    -- through TooltipDataProcessor instead.
++    local useProcessor = TooltipDataProcessor and type(TooltipDataProcessor.AddTooltipPostCall) == "function"
++        and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item
++    if useProcessor then
++        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
++            if tooltip == GameTooltip or tooltip == ItemRefTooltip then
++                OnItem(tooltip)
++            end
++        end)
++    end
+     for _, tooltip in ipairs({ GameTooltip, ItemRefTooltip }) do
+         if type(tooltip) == "table" and type(tooltip.HookScript) == "function" then
+-            tooltip:HookScript("OnTooltipSetItem", function(self)
+-                if sectionAdded[self] then return end
+-                local _, link = self:GetItem()
+-                local itemString = type(link) == "string" and Addon.TSM:ToItemString(link) or nil
+-                if itemString and UI:AddItemTooltipSection(self, itemString) then
+-                    sectionAdded[self] = true
+-                    self:Show()
+-                end
+-            end)
++            if not useProcessor then
++                tooltip:HookScript("OnTooltipSetItem", OnItem)
++            end
+             tooltip:HookScript("OnTooltipCleared", function(self)
+                 sectionAdded[self] = nil
+             end)
+@@ -2063,7 +2074,6 @@ function UI:CreateOverview(content)
      scrollbar:SetWidth(16)
      scrollbar:SetMinMaxValues(0, 0)
      scrollbar:SetValueStep(1)
