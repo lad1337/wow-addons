@@ -1,0 +1,13 @@
+# Patches to third-party addons
+
+Some third-party addons only need changes that a separate hook addon can't make, such as a TOC `## Interface` line. Each change is kept here as a patch, so it can be applied again after an update overwrites the addon.
+
+Apply from the AddOns folder:
+
+```powershell
+git apply -p0 docs/patches/<file>.patch
+```
+
+| Patch | Addon | Why |
+|---|---|---|
+| `TSMPriceCharts-forever.patch` | TSM Price Charts 0.3.5-alpha (CurseForge, built for TBC Anniversary) | Adds Interface `16001`. WoW Forever uses the modern `C_AuctionHouse` (as Retail does), not the legacy `QueryAuctionItems` list, so the patch adds a scan reader for it: it hooks `SendSearchQuery`/`SendSellSearchQuery` and reads the commodity and item search-result events. Also uses `SetGradient` where `SetGradientAlpha` is missing. |

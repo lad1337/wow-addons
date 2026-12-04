@@ -1,0 +1,341 @@
+diff --git TSMPriceCharts/Chart.lua TSMPriceCharts/Chart.lua
+index 71ff63b..7c8d070 100644
+--- TSMPriceCharts/Chart.lua
++++ TSMPriceCharts/Chart.lua
+@@ -235,6 +235,10 @@ function Chart:AcquireFill(index, color)
+     if bar.SetGradientAlpha then
+         bar:SetGradientAlpha("VERTICAL", color[1], color[2], color[3], 0.02, color[1], color[2], color[3], 0.18)
+         top:SetGradientAlpha("VERTICAL", color[1], color[2], color[3], 0.12, color[1], color[2], color[3], 0.18)
++    elseif bar.SetGradient and CreateColor then
++        -- WoW Forever: SetGradientAlpha is gone, SetGradient takes colour objects.
++        bar:SetGradient("VERTICAL", CreateColor(color[1], color[2], color[3], 0.02), CreateColor(color[1], color[2], color[3], 0.18))
++        top:SetGradient("VERTICAL", CreateColor(color[1], color[2], color[3], 0.12), CreateColor(color[1], color[2], color[3], 0.18))
+     else
+         bar:SetVertexColor(color[1], color[2], color[3], 0.12)
+         top:SetVertexColor(color[1], color[2], color[3], 0.15)
+diff --git TSMPriceCharts/ScanObserver.lua TSMPriceCharts/ScanObserver.lua
+index 0c9206b..25dd298 100644
+--- TSMPriceCharts/ScanObserver.lua
++++ TSMPriceCharts/ScanObserver.lua
+@@ -28,6 +28,9 @@ local currentPageKey
+ local currentQuerySignature
+ local currentQueryPage = 0
+ local trackedScan
++-- WoW Forever runs the modern C_AuctionHouse (as Retail does), not the legacy
++-- QueryAuctionItems list this addon was written for. Set in Initialize.
++local modernAH = false
+ 
+ local function CountKeys(tbl)
+     local count = 0
+@@ -449,7 +452,7 @@ local function FinishRead(self, page, batch, total)
+ end
+ 
+ function Observer:ReadCurrentResults()
+-    if not active or type(GetNumAuctionItems) ~= "function" or type(GetAuctionItemInfo) ~= "function" then
++    if modernAH or not active or type(GetNumAuctionItems) ~= "function" or type(GetAuctionItemInfo) ~= "function" then
+         return
+     end
+     local batch, total = GetNumAuctionItems("list")
+@@ -531,6 +534,224 @@ function Observer:OnQuery(...)
+     Addon:Fire("SCAN_STATE_CHANGED")
+ end
+ 
++-- ============================================================================
++-- Modern Auction House (WoW Forever / C_AuctionHouse)
++-- ============================================================================
++-- Each search result event carries the whole order book for one item, so every
++-- read replaces that item's previous read instead of adding pages together.
++
++local MODERN_EVENTS = {
++    "COMMODITY_SEARCH_RESULTS_UPDATED",
++    "COMMODITY_SEARCH_RESULTS_ADDED",
++    "ITEM_SEARCH_RESULTS_UPDATED",
++    "ITEM_SEARCH_RESULTS_ADDED",
++    "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
++    "AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
++}
++local MODERN_EVENT_SET = {}
++for _, event in ipairs(MODERN_EVENTS) do
++    MODERN_EVENT_SET[event] = true
++end
++
++local function OwnerName(owner)
++    if type(owner) ~= "string" or owner == "" or owner == "?" then
++        return nil
++    end
++    if owner == "player" then
++        return UnitName("player")
++    end
++    return owner
++end
++
++local function NewModernResult()
++    return { prices = {}, sellers = {}, auctions = 0, rows = 0, rowsWithOwner = 0 }
++end
++
++-- Adds units at one unit price, shared evenly between the owners the row names.
++-- A row may carry more owners than it names; those get anonymous identities so
++-- several unnamed sellers still count as several. tag keeps anonymous owners of
++-- different rows apart.
++local function AddModernLevel(result, unitPrice, quantity, owners, totalOwners, tag)
++    unitPrice, quantity = tonumber(unitPrice), tonumber(quantity)
++    if not unitPrice or unitPrice <= 0 or not quantity or quantity <= 0 then
++        return
++    end
++    unitPrice = math.floor(unitPrice)
++    result.prices[unitPrice] = (result.prices[unitPrice] or 0) + quantity
++    local named = {}
++    for _, owner in ipairs(owners or {}) do
++        local name = OwnerName(owner)
++        if name then
++            table.insert(named, name)
++        end
++    end
++    local count = math.max(tonumber(totalOwners) or 0, #named, 1)
++    local share = quantity / count
++    result.sellers[unitPrice] = result.sellers[unitPrice] or {}
++    local atPrice = result.sellers[unitPrice]
++    for index = 1, count do
++        local who = named[index] or ("~" .. tag .. ":" .. index)
++        atPrice[who] = (atPrice[who] or 0) + share
++    end
++end
++
++local function RecountModernRows()
++    rowsSeen, rowsWithOwner, rowsComplete = 0, 0, 0
++    for _, page in pairs(pageResults) do
++        for _, itemResult in pairs(page) do
++            rowsSeen = rowsSeen + (itemResult.rows or 0)
++            rowsWithOwner = rowsWithOwner + (itemResult.rowsWithOwner or 0)
++        end
++    end
++    -- The modern API has no "row not fully loaded" flag; a row it returns is whole.
++    rowsComplete = rowsSeen
++end
++
++function Observer:ScheduleModernFinish()
++    finishToken = finishToken + 1
++    local token = finishToken
++    local delay = 15.0
++    if trackedScan and CountKeys(trackedScan.completed) >= trackedScan.total then
++        delay = 0.75
++    end
++    Addon:Schedule(delay, function()
++        if token == finishToken and active then
++            Observer:FinishScan()
++        end
++    end)
++end
++
++function Observer:OnModernQuery(itemKey)
++    if not auctionVisible then
++        return
++    end
++    if not active then
++        ResetScan()
++        active = true
++        self.scanStartedAt = Addon:GetNow()
++    end
++    queryCount = queryCount + 1
++    local itemID = type(itemKey) == "table" and tonumber(itemKey.itemID) or nil
++    if itemID then
++        queriesSeen["i:" .. itemID] = true
++    end
++    self:ScheduleModernFinish()
++    Addon:Fire("SCAN_STATE_CHANGED")
++end
++
++local function StoreModernRead(key, itemString, result, isFull)
++    local page = {}
++    if next(result.prices) or result.rows > 0 then
++        page[itemString] = result
++    end
++    -- As with legacy pages: an empty look never erases one that found listings.
++    local existing = pageResults[key]
++    if not (existing and next(existing) and not next(page)) then
++        pageResults[key] = page
++        pagesSeen[key] = true
++        RebuildAggregates()
++        RecountModernRows()
++    end
++    if trackedScan then
++        trackedScan.currentName = Addon.TSM:GetItemName(itemString) or trackedScan.currentName
++        if isFull and trackedScan.wanted[itemString] then
++            trackedScan.completed[itemString] = itemString
++        end
++    end
++    Observer:ScheduleModernFinish()
++    Addon:Fire("SCAN_STATE_CHANGED")
++end
++
++function Observer:ReadModernCommodity(itemID)
++    itemID = tonumber(itemID)
++    if not itemID then
++        return
++    end
++    local api = C_AuctionHouse
++    local result = NewModernResult()
++    local count = tonumber(api.GetNumCommoditySearchResults(itemID)) or 0
++    for index = 1, count do
++        local info = api.GetCommoditySearchResultInfo(itemID, index)
++        if info then
++            result.rows = result.rows + 1
++            result.auctions = result.auctions + 1
++            if type(info.owners) == "table" and #info.owners > 0 then
++                result.rowsWithOwner = result.rowsWithOwner + 1
++            end
++            AddModernLevel(result, info.unitPrice, info.quantity, info.owners, info.totalNumberOfOwners,
++                "c" .. tostring(index))
++        end
++    end
++    local isFull = type(api.HasFullCommoditySearchResults) ~= "function" or api.HasFullCommoditySearchResults(itemID)
++    StoreModernRead("c:" .. itemID, "i:" .. itemID, result, isFull)
++end
++
++function Observer:ReadModernItem(itemKey)
++    if type(itemKey) ~= "table" or not tonumber(itemKey.itemID) then
++        return
++    end
++    local api = C_AuctionHouse
++    local itemID = tonumber(itemKey.itemID)
++    local result = NewModernResult()
++    local count = tonumber(api.GetNumItemSearchResults(itemKey)) or 0
++    for index = 1, count do
++        local info = api.GetItemSearchResultInfo(itemKey, index)
++        if info then
++            -- One row is `quantity` identical auctions of a single unit each,
++            -- which is how TSM itself reads these results.
++            local auctions = tonumber(info.quantity) or 1
++            result.rows = result.rows + 1
++            result.auctions = result.auctions + auctions
++            if type(info.owners) == "table" and #info.owners > 0 then
++                result.rowsWithOwner = result.rowsWithOwner + 1
++            end
++            AddModernLevel(result, info.buyoutAmount, auctions, info.owners, info.totalNumberOfOwners,
++                "i" .. tostring(index))
++        end
++    end
++    local isFull = type(api.HasFullItemSearchResults) ~= "function" or api.HasFullItemSearchResults(itemKey)
++    local key = table.concat({ "k", tostring(itemID), tostring(itemKey.itemLevel or 0),
++        tostring(itemKey.itemSuffix or 0), tostring(itemKey.battlePetSpeciesID or 0) }, ":")
++    StoreModernRead(key, "i:" .. itemID, result, isFull)
++end
++
++-- A tracked item nobody is selling never gets a search of its own, so it would
++-- hold the tracked scan open until the idle timeout. Once the browse list is
++-- complete, anything it does not contain has been answered: nothing is listed.
++function Observer:ReadModernBrowse()
++    if not trackedScan then
++        return
++    end
++    local api = C_AuctionHouse
++    if type(api.HasFullBrowseResults) == "function" and not api.HasFullBrowseResults() then
++        return
++    end
++    local listed = {}
++    for _, info in ipairs(api.GetBrowseResults() or {}) do
++        local itemID = info.itemKey and tonumber(info.itemKey.itemID)
++        if itemID then
++            listed["i:" .. itemID] = true
++        end
++    end
++    for itemString in pairs(trackedScan.wanted) do
++        if not listed[itemString] then
++            trackedScan.completed[itemString] = itemString
++        end
++    end
++    self:ScheduleModernFinish()
++    Addon:Fire("SCAN_STATE_CHANGED")
++end
++
++function Observer:OnModernEvent(event, arg1)
++    if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
++        self:ReadModernCommodity(arg1)
++    elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
++        self:ReadModernItem(arg1)
++    else
++        self:ReadModernBrowse()
++    end
++end
++
+ function Observer:IsTrackedScanRunning()
+     return trackedScan and true or false
+ end
+@@ -578,7 +799,11 @@ function Observer:StartTrackedScan()
+         itemByName = {},
+         cooldownSkipped = #skippedItems,
+         viaTSM = true,
++        wanted = {},
+     }
++    for _, itemString in ipairs(itemStrings) do
++        trackedScan.wanted[itemString] = true
++    end
+     for _, info in ipairs(items) do
+         local name = info.name
+         if not name or name == "Loading item name…" then
+@@ -772,9 +997,23 @@ function Observer:Initialize()
+     frame = CreateFrame("Frame")
+     frame:RegisterEvent("AUCTION_HOUSE_SHOW")
+     frame:RegisterEvent("AUCTION_HOUSE_CLOSED")
+-    frame:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
+-    frame:SetScript("OnEvent", function(_, event)
+-        if event == "AUCTION_HOUSE_SHOW" then
++    modernAH = type(C_AuctionHouse) == "table" and type(C_AuctionHouse.SendSearchQuery) == "function"
++    if modernAH then
++        for _, event in ipairs(MODERN_EVENTS) do
++            pcall(frame.RegisterEvent, frame, event)
++        end
++    else
++        frame:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
++    end
++    frame:SetScript("OnEvent", function(_, event, ...)
++        if MODERN_EVENT_SET[event] then
++            if active then
++                local ok, err = pcall(Observer.OnModernEvent, Observer, event, ...)
++                if not ok and Addon.DB:GetSettings().debugMode then
++                    Addon:Print("Scan read failed: " .. tostring(err))
++                end
++            end
++        elseif event == "AUCTION_HOUSE_SHOW" then
+             auctionVisible = true
+             Addon:Fire("AUCTION_VISIBILITY_CHANGED", true)
+         elseif event == "AUCTION_HOUSE_CLOSED" then
+@@ -791,7 +1030,18 @@ function Observer:Initialize()
+         end
+     end)
+ 
+-    if type(QueryAuctionItems) == "function" and type(hooksecurefunc) == "function" then
++    if modernAH then
++        -- TSM (and Blizzard's own UI) price an item by sending one search per
++        -- item key; the full order book then arrives in the result events.
++        hooksecurefunc(C_AuctionHouse, "SendSearchQuery", function(itemKey)
++            Observer:OnModernQuery(itemKey)
++        end)
++        if type(C_AuctionHouse.SendSellSearchQuery) == "function" then
++            hooksecurefunc(C_AuctionHouse, "SendSellSearchQuery", function(itemKey)
++                Observer:OnModernQuery(itemKey)
++            end)
++        end
++    elseif type(QueryAuctionItems) == "function" and type(hooksecurefunc) == "function" then
+         hooksecurefunc("QueryAuctionItems", function(...)
+             Observer:OnQuery(...)
+         end)
+diff --git TSMPriceCharts/TSMPriceCharts.toc TSMPriceCharts/TSMPriceCharts.toc
+index 7861ded..21db849 100644
+--- TSMPriceCharts/TSMPriceCharts.toc
++++ TSMPriceCharts/TSMPriceCharts.toc
+@@ -1,4 +1,4 @@
+-## Interface: 20506
++## Interface: 20506, 16001
+ ## Title: |cff00ff98TSM Price Charts|r
+ ## Category-enUS: Auctions
+ ## Category-deDE: Auktionen
+@@ -13,7 +13,7 @@
+ ## Category-zhTW: 拍賣
+ ## Notes: Records and charts TradeSkillMaster price snapshots.
+ ## Author: weelu
+-## Version: 0.3.5-alpha
++## Version: 0.3.5-alpha-forever
+ ## Dependencies: TradeSkillMaster
+ ## OptionalDeps: TradeSkillMaster_AppHelper
+ ## SavedVariables: TSMPriceChartsDB
