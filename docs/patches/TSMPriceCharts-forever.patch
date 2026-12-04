@@ -321,10 +321,80 @@ index 0c9206b..25dd298 100644
              Observer:OnQuery(...)
          end)
 diff --git TSMPriceCharts/TSMIntegration.lua TSMPriceCharts/TSMIntegration.lua
-index b6468ca..b8079f9 100644
+index b6468ca..4d804a0 100644
 --- TSMPriceCharts/TSMIntegration.lua
 +++ TSMPriceCharts/TSMIntegration.lua
-@@ -812,6 +812,15 @@ function Integration:SetAllGroupsSelected(selected)
+@@ -24,10 +24,17 @@ local function CleanExactText(value)
+     return (value:gsub("/[Ee][Xx][Aa][Cc][Tt]", ""))
+ end
+ 
++-- WoW Forever hands addons "secret" values from protected Blizzard frames; any
++-- test on one errors. Treat them as unknown.
++local function IsSecret(value)
++    return type(issecretvalue) == "function" and issecretvalue(value) and true or false
++end
++
+ local function IsVisible(frame)
+     if not frame or type(frame.IsVisible) ~= "function" then return false end
+     local ok, visible = pcall(frame.IsVisible, frame)
+-    return ok and visible and true or false
++    if not ok or IsSecret(visible) then return false end
++    return visible and true or false
+ end
+ 
+ local function IsDescendant(frame, parent)
+@@ -45,12 +52,12 @@ local function GetFrameText(frame)
+     if not frame then return nil end
+     if type(frame.GetText) == "function" then
+         local ok, value = pcall(frame.GetText, frame)
+-        if ok and type(value) == "string" and value ~= "" then return value end
++        if ok and not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
+     end
+     local textRegion = frame.text
+     if (type(textRegion) == "table" or type(textRegion) == "userdata") and type(textRegion.GetText) == "function" then
+         local ok, value = pcall(textRegion.GetText, textRegion)
+-        if ok and type(value) == "string" and value ~= "" then return value end
++        if ok and not IsSecret(value) and type(value) == "string" and value ~= "" then return value end
+     end
+     return nil
+ end
+@@ -67,7 +74,7 @@ end
+ local function FindTSMBackButton()
+     local backText = type(BACK) == "string" and BACK or "Back"
+     return ForEachFrame(function(frame)
+-        if not IsVisible(frame) or type(frame.TSMSetScript) ~= "function" then return false end
++        if type(frame.TSMSetScript) ~= "function" or not IsVisible(frame) then return false end
+         local text = GetFrameText(frame)
+         return type(text) == "string" and string.find(text, backText, 1, true) ~= nil
+     end)
+@@ -125,8 +132,8 @@ function Integration:StartShoppingScan(itemStrings)
+     -- Browse controls so TSM remains responsible for query creation, paging,
+     -- throttling, and scan results. Only TSM-extended widgets are considered.
+     local browseButton = ForEachFrame(function(frame)
+-        return IsVisible(frame) and type(frame.TSMSetScript) == "function"
+-            and BROWSE_LABELS[GetFrameText(frame)]
++        local text = type(frame.TSMSetScript) == "function" and IsVisible(frame) and GetFrameText(frame)
++        return text and BROWSE_LABELS[text]
+     end)
+     if browseButton and type(browseButton.Click) == "function" then
+         pcall(browseButton.Click, browseButton)
+@@ -140,13 +147,14 @@ function Integration:StartShoppingScan(itemStrings)
+ 
+     local bestInput, bestWidth
+     ForEachFrame(function(frame)
+-        if IsVisible(frame) and type(frame.TSMSetScript) == "function"
++        if type(frame.TSMSetScript) == "function" and IsVisible(frame)
+             and type(frame.GetObjectType) == "function"
+             and frame:GetObjectType() == "EditBox"
+             and type(frame.GetScript) == "function"
+             and type(frame:GetScript("OnEnterPressed")) == "function"
+             and not (Addon.UI and IsDescendant(frame, Addon.UI.frame)) then
+             local width = type(frame.GetWidth) == "function" and frame:GetWidth() or 0
++            if IsSecret(width) then width = 0 end
+             if not bestInput or width > bestWidth then
+                 bestInput, bestWidth = frame, width
+             end
+@@ -812,6 +820,15 @@ function Integration:SetAllGroupsSelected(selected)
      self:SyncSelectedFavoriteSearches()
  end
  
