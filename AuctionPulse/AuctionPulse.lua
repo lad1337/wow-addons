@@ -98,6 +98,21 @@ local function PctText(unit, value)
     return color .. pct .. "%|r"
 end
 
+-- What a sale brings: the auction house's total once it listed the sale; for
+-- a sale only heard in chat, its price each (from your auction) times the
+-- amount, the amount being one when not known yet. Second value: estimated.
+function ns.SaleValue(r)
+    if r.total and r.total > 0 then return r.total, false end
+    if r.unit and r.unit > 0 then return r.unit * (r.qty or 1), true end
+    return nil, true
+end
+
+local function SaleText(r)
+    local v, est = ns.SaleValue(r)
+    if not v then return GREY .. "?|r" end
+    return (est and (GREY .. "~|r") or "") .. Short(v)
+end
+
 ---------------------------------------------------------------------------
 -- Data: your auctions grouped by item, with how each group is doing.
 ---------------------------------------------------------------------------
@@ -208,10 +223,10 @@ local function Collect()
     for _, r in ipairs(sold) do
         if (r.eta or 0) > now then
             waiting[#waiting + 1] = r
-            summary.waiting, summary.waitingN = summary.waiting + (r.total or 0), summary.waitingN + 1
+            summary.waiting, summary.waitingN = summary.waiting + (ns.SaleValue(r) or 0), summary.waitingN + 1
         else
             inBox[#inBox + 1] = r
-            summary.inBox, summary.inBoxN = summary.inBox + (r.total or 0), summary.inBoxN + 1
+            summary.inBox, summary.inBoxN = summary.inBox + (ns.SaleValue(r) or 0), summary.inBoxN + 1
         end
     end
     table.sort(waiting, function(a, b) return (a.eta or 0) < (b.eta or 0) end)
@@ -243,9 +258,12 @@ local FONT = {
     zone = MakeFont("AuctionPulseFontZone", "GameFontNormalSmall"),
 }
 
-local WIDTH, HEADER_H, FOOT_LINE = 250, 24, 13
-local ROW_H = { section = 18, item = 17, detail = 14, note = 15 }
-local INDENT = 22 -- an item's line starts under its name, which begins after the icon
+local WIDTH, HEADER_H, FOOT_LINE = 300, 24, 13
+local ROW_H = { section = 18, cols = 13, item = 16, note = 15 }
+local INDENT = 18 -- an item's name starts after its icon
+-- The table's columns, right to left: width each
+local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 } }
+local COL_GAP = 4
 
 -- Dark in the middle, fading out to both sides.
 local function FadeBand(owner, layer, alpha, fadeLeft, fadeRight)
@@ -363,7 +381,13 @@ local function SoldTooltip(owner, r)
     GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
     GameTooltip:AddLine(r.name or (r.itemID and ItemName(r.itemID)) or "Sold item")
     if r.qty then GameTooltip:AddDoubleLine("Quantity", MR.Commas(r.qty), 1, 1, 1, 1, 1, 1) end
-    if r.total then GameTooltip:AddDoubleLine("Paid", Full(r.total), 1, 1, 1, 1, 1, 1) end
+    local value, est = ns.SaleValue(r)
+    if value then
+        GameTooltip:AddDoubleLine(est and "Worth (estimate)" or "Paid", Full(value), 1, 1, 1, 1, 1, 1)
+        if est then
+            GameTooltip:AddLine(GREY .. "Your price each times the amount; the exact total shows after your next auction house visit.|r", 1, 1, 1, true)
+        end
+    end
     local clock = function(t) return MR.TimeOfDay and MR.TimeOfDay(t) or date("%H:%M", t) end
     if r.sold then GameTooltip:AddDoubleLine("Sold", clock(r.sold), 1, 1, 1, 1, 1, 1) end
     if r.eta then
@@ -427,7 +451,7 @@ local function CreateRow(i)
     row.chevron:SetPoint("CENTER", row, "LEFT", 8, 0)
 
     row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(15, 15)
+    row.icon:SetSize(14, 14)
     row.icon:SetPoint("LEFT", row, "LEFT", 1, 0)
     row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 
@@ -435,6 +459,20 @@ local function CreateRow(i)
     row.right:SetFontObject(FONT.text)
     row.right:SetPoint("RIGHT", row, "RIGHT", 0, 0)
     row.right:SetJustifyH("RIGHT")
+
+    -- The table's cells, right to left (COLS)
+    row.cells = {}
+    local anchor, point = row, "RIGHT"
+    for c, col in ipairs(COLS) do
+        local fs = row:CreateFontString(nil, "OVERLAY")
+        fs:SetFontObject(FONT.text)
+        fs:SetWidth(col[2])
+        fs:SetJustifyH("RIGHT")
+        fs:SetWordWrap(false)
+        fs:SetPoint("RIGHT", anchor, point, c == 1 and 0 or -COL_GAP, 0)
+        anchor, point = fs, "LEFT"
+        row.cells[c] = fs
+    end
 
     row.left = row:CreateFontString(nil, "OVERLAY")
     row.left:SetFontObject(FONT.text)
@@ -498,23 +536,30 @@ local function PlaceRow(i, y, s)
     if s.kind == "item" then
         row.icon:Show()
         row.icon:SetTexture(s.icon or 134400)
-        leftX = INDENT - 2
+        leftX = INDENT
     else
         row.icon:Hide()
     end
-    if s.kind == "detail" then leftX = INDENT end
+    if s.kind == "cols" then leftX = INDENT end
 
-    local fontFor = { section = FONT.zone, item = FONT.title, detail = FONT.text, note = FONT.text }
-    row.left:SetFontObject(fontFor[s.kind] or FONT.text)
-    row.right:SetFontObject(s.kind == "item" and FONT.text or (fontFor[s.kind] or FONT.text))
+    local font = s.kind == "section" and FONT.zone or FONT.text
+    row.left:SetFontObject(font)
+    row.right:SetFontObject(font)
     row.left:ClearAllPoints()
     row.left:SetPoint("LEFT", row, "LEFT", leftX, 0)
-    row.left:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
+    if s.cells then
+        row.left:SetPoint("RIGHT", row.cells[#COLS], "LEFT", -COL_GAP, 0)
+    else
+        row.left:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
+    end
     local c = s.color or C.white
     row.left:SetTextColor(c[1], c[2], c[3])
     row.right:SetTextColor(1, 1, 1)
     row.left:SetText(s.left or "")
-    row.right:SetText(s.right or "")
+    row.right:SetText(s.cells and "" or (s.right or ""))
+    for i, fs in ipairs(row.cells) do
+        fs:SetText(s.cells and s.cells[i] or "")
+    end
     row:EnableMouse(s.kind ~= "note" or s.tip ~= nil)
     row:Show()
     return h
@@ -528,27 +573,23 @@ local SECTIONS = {
     { key = "ended", label = "Expired", color = C.grey },
 }
 
-local function DetailLine(g)
-    local parts = {}
-    if g.sold > 0 then parts[#parts + 1] = GREEN .. g.sold .. " sold|r" end
-    if g.state == "undercut" then
-        local under = g.mine and g.mine > 0 and round((g.mine - g.low) / g.mine * 100) or nil
-        parts[#parts + 1] = RED .. "now " .. Short(g.low) .. (under and under > 0 and (" (-" .. under .. "%)") or "") .. "|r"
-        if g.n > 1 then parts[#parts] = parts[#parts] .. RED .. " " .. g.undercut .. "/" .. g.n .. "|r" end
-    elseif g.state == "lowest" then
-        parts[#parts + 1] = GREEN .. "lowest|r" .. TAN .. ", next " .. Short(g.low) .. "|r"
-    elseif g.state == "ended" then
-        parts[#parts + 1] = GREY .. "expired - it's in your mailbox|r"
-    else
-        parts[#parts + 1] = AMBER .. "no prices since you posted|r"
-    end
-    local pct = PctText(g.mine, g.value)
-    if pct and g.state ~= "ended" then parts[#parts + 1] = pct .. TAN .. " of market|r" end
-    return table.concat(parts, TAN .. " · |r")
+-- The Status cell: the price that undercut you, "lowest", or nothing new.
+local function StatusCell(g)
+    if g.state == "undercut" then return RED .. Short(g.low) .. "|r" end
+    if g.state == "lowest" then return GREEN .. "lowest|r" end
+    if g.state == "ended" then return GREY .. "expired|r" end
+    return GREY .. "--|r"
 end
+local YELLOW_MAIL = GOLD .. "mailbox|r"
 
 local function BuildSpecs(groups, waiting, inBox)
     local specs, shown, hidden = {}, 0, 0
+    if #groups > 0 or #waiting > 0 or #inBox > 0 then
+        local heads = {}
+        for i, col in ipairs(COLS) do heads[i] = GREY .. col[1] .. "|r" end
+        specs[1] = { kind = "cols", left = GREY .. "Item|r", cells = heads,
+            tip = "Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
+    end
     local max = db.maxRows or 12
     local byState = {}
     for _, g in ipairs(groups) do
@@ -581,10 +622,13 @@ local function BuildSpecs(groups, waiting, inBox)
                         if not quality or quality <= 1 then hex = GOLD end
                         local live = g.n - g.sold
                         local left = (hex or GOLD) .. g.name .. "|r" .. (live > 1 and (TAN .. " x" .. live .. "|r") or "")
-                        local right = Short(g.mine)
-                        specs[#specs + 1] = { kind = "item", group = g, icon = texture, left = left, right = right }
-                        specs[#specs + 1] = { kind = "detail", group = g, left = DetailLine(g), color = C.tan,
-                            right = g.state ~= "ended" and (GREY .. LeftText(g.left) .. "|r") or "" }
+                        if g.sold > 0 then left = left .. GREEN .. " +" .. g.sold .. " sold|r" end
+                        specs[#specs + 1] = { kind = "item", group = g, icon = texture, left = left, cells = {
+                            g.state ~= "ended" and (GREY .. LeftText(g.left) .. "|r") or "",
+                            StatusCell(g),
+                            g.state ~= "ended" and (PctText(g.mine, g.value) or (GREY .. "--|r")) or "",
+                            Short(g.mine),
+                        } }
                     end
                 end
             end
@@ -595,7 +639,7 @@ local function BuildSpecs(groups, waiting, inBox)
         local function soldSection(key, label, list, total, isWaiting)
             if #list == 0 then return end
             local closed = section(key, label, isWaiting and C.green or C.gold,
-                TAN .. #list .. " · |r" .. Short(total))
+                TAN .. #list .. "|r" .. ((total or 0) > 0 and (TAN .. " · |r" .. Short(total)) or ""))
             if closed then return end
             for _, r in ipairs(list) do
                 if shown >= max then
@@ -604,15 +648,15 @@ local function BuildSpecs(groups, waiting, inBox)
                     shown = shown + 1
                     local name = r.name or (r.itemID and ItemName(r.itemID)) or "Sold item"
                     local qty = r.qty and r.qty > 1 and (TAN .. " x" .. r.qty .. "|r") or ""
-                    local right
+                    local status
                     if isWaiting then
-                        right = GREEN .. (r.exact and "" or "<") .. MR.Sales.Countdown((r.eta or 0) - time()) .. "|r"
+                        status = GREEN .. (r.exact and "" or "<") .. MR.Sales.Countdown((r.eta or 0) - time()) .. "|r"
                     else
-                        right = r.total and Short(r.total) or ""
+                        status = YELLOW_MAIL
                     end
                     specs[#specs + 1] = { kind = "item", sale = r, left = GOLD .. name .. "|r" .. qty,
                         icon = r.itemID and (ItemLook(r.itemID)) or 133784,
-                        right = isWaiting and ((r.total and (Short(r.total) .. "  ") or "") .. right) or right }
+                        cells = { "", status, "", SaleText(r) } }
                 end
             end
         end
@@ -657,7 +701,7 @@ function ns.Refresh()
     local s
     if summary.undercut > 0 then
         s = RED .. summary.undercut .. " undercut|r"
-    elseif summary.waitingN > 0 then
+    elseif summary.waiting > 0 then
         s = GREEN .. Short(summary.waiting) .. " coming|r"
     elseif summary.n > 0 then
         s = GREEN .. "all lowest|r"
@@ -675,7 +719,7 @@ function ns.Refresh()
         for _, spec in ipairs(BuildSpecs(groups, waiting, inBox)) do
             n = n + 1
             local h = PlaceRow(n, y, spec)
-            y = y + h + (spec.kind == "detail" and 3 or 0)
+            y = y + h + (spec.kind == "section" and 1 or 0)
         end
     end
     for i = n + 1, #rows do

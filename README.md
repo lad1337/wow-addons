@@ -78,8 +78,8 @@ Leatrix Plus).<br>
 <td>
 <b>Auction Pulse</b> · <code>AuctionPulse</code><br>
 A small widget, styled like the quest tracker, with your auctions and how they're doing in the market,
-in foldable sections: undercut (and by how much), no new prices, lowest price, expired. Each shows your
-price, its percent of market value and time left. Below: sold auctions waiting for mail (with countdown)
+as a small table in foldable sections (undercut, no new prices, lowest price, expired): your price, its
+percent of market value, the price that undercut you or "lowest", and time left. Below: sold auctions waiting for mail (with countdown)
 and in your mailbox, plus sold today and the total in the mail. Runs on Advanced Market
 Tool's prices – your scans plus the ones other players share on its hidden channel – so it stays current
 away from the auction house. Click an item to open it in Advanced Market Tool.<br>
