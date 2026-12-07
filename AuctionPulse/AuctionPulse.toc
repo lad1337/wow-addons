@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Auction Pulse
+## Notes: A small widget with your auctions and how they're doing in the market: undercut or lowest, price vs market value, time left and sold money on the way. Uses Advanced Market Tool's prices (also the ones shared by other players). /apulse
+## Version: 1.0
+## IconTexture: Interface\AddOns\AuctionPulse\img\icon
+## RequiredDeps: AdvancedMarketTool
+## SavedVariables: AuctionPulseDB
+## AddonCompartmentFunc: AuctionPulse_OnAddonCompartmentClick
+
+AuctionPulse.lua
+Options.lua

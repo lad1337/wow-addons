@@ -73,6 +73,18 @@ Leatrix Plus).<br>
 <sub>Setup: <code>/drawer</code>, right-click the drawer button or Settings → Minimap Drawer · <code>/drawer open|scan|reset</code></sub>
 </td>
 </tr>
+<tr>
+<td align="center"><img src="docs/icons/AuctionPulse.png" width="64" alt=""></td>
+<td>
+<b>Auction Pulse</b> · <code>AuctionPulse</code><br>
+A small movable widget with your auctions and how they're doing in the market: red when someone listed
+cheaper since you posted, green when you're the lowest, your price as a percent of market value, time
+left, and sold auctions with a countdown until the money is in your mailbox. Runs on Advanced Market
+Tool's prices – your scans plus the ones other players share on its hidden channel – so it stays current
+away from the auction house. Click an item to open it in Advanced Market Tool.<br>
+<sub>Setup: <code>/apulse</code> (show/hide) or Settings → Auction Pulse · <code>/apulse lock|reset|options</code> · needs AdvancedMarketTool</sub>
+</td>
+</tr>
 </table>
 
 ## Using them
