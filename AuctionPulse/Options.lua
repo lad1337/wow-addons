@@ -4,12 +4,14 @@ local ADDON_NAME, ns = ...
 
 local OPTIONS = {
     { key = "shown", label = "Show the widget", tip = "Same as /apulse." },
-    { key = "locked", label = "Lock position", tip = "When unlocked, drag the widget by any empty spot to move it." },
+    { key = "locked", label = "Lock position", tip = "When unlocked, drag the widget by its header to move it." },
     { key = "hideEmpty", label = "Hide when there's nothing to show",
       tip = "Hides the widget while you have no auctions and no sold money on the way." },
     { key = "hideCombat", label = "Hide in combat" },
     { key = "showSold", label = "Show sold auctions",
       tip = "Lists sold auctions with a countdown until the money reaches your mailbox." },
+    { key = "background", label = "Dark background behind the list",
+      tip = "A soft dark band behind the list, fading out at the sides, as the quest tracker has." },
 }
 
 local function AddTooltip(widget, text)
@@ -100,7 +102,8 @@ local function CreatePanel()
     Label(x, y, "The widget shows the auctions Advanced Market Tool saw at your last auction house visit,\n"
         .. "checked against every price it gets since - your scans and the ones other players share.\n"
         .. "Red: someone listed cheaper since you posted. Green: you're the lowest. Orange: no new prices yet.\n"
-        .. "Click an item to open it in Advanced Market Tool, Shift-click to link it.\n\n"
+        .. "Click an item to open it in Advanced Market Tool, Shift-click to link it. Click a section to fold it.\n"
+        .. "Click the header to fold the widget, right-click it for these settings.\n\n"
         .. "/apulse shows or hides it; /apulse lock, reset, options.", "GameFontHighlightSmall")
 
     panel:SetScript("OnShow", function()

@@ -6,6 +6,10 @@
 -- widget stays current away from the auction house. Nothing here talks to
 -- the auction house itself.
 --
+-- It's drawn like a quest tracker (OneMoreQuest / the game's own): a dark
+-- header band with faint gold edges, sections you can fold like zones, item
+-- titles in gold with a line under each telling how it's doing.
+--
 -- /apulse           show / hide the widget
 -- /apulse lock      lock / unlock its position
 -- /apulse reset     move it back to the middle of the screen
@@ -17,12 +21,13 @@ local MR = _G.AdvancedMarketTool
 ns.DEFAULTS = {
     shown = true,       -- widget visible (the toggle)
     locked = false,     -- can't be dragged
-    collapsed = false,  -- title bar only
+    collapsed = false,  -- header only
     hideEmpty = true,   -- hide while you have no auctions and no sold money on the way
     hideCombat = true,  -- hide in combat
     showSold = true,    -- list sold auctions with the mail countdown
+    background = true,  -- soft dark band behind the list
     scale = 1,
-    maxRows = 12,
+    maxRows = 12,       -- items listed (auctions and sales)
 }
 
 local db
@@ -31,7 +36,21 @@ local function Print(msg)
 end
 ns.Print = Print
 
-local GREEN, RED, YELLOW, GREY, ORANGE = "|cff4fc35a", "|cffe5534b", "|cffffd100", "|cff888888", "|cffff9933"
+-- The quest tracker's colours
+local C = {
+    gold = { 1, 0.82, 0 },
+    tan = { 0.85, 0.81, 0.66 },
+    white = { 1, 1, 1 },
+    grey = { 0.66, 0.66, 0.66 },
+    green = { 0.49, 0.88, 0.49 },
+    amber = { 1, 0.69, 0.25 },
+    red = { 1, 0.3, 0.25 },
+}
+local function Hex(c) return string.format("|cff%02x%02x%02x", c[1] * 255, c[2] * 255, c[3] * 255) end
+local GOLD, TAN, WHITE, GREY, GREEN, AMBER, RED =
+    Hex(C.gold), Hex(C.tan), Hex(C.white), Hex(C.grey), Hex(C.green), Hex(C.amber), Hex(C.red)
+
+local IMG = "Interface\\AddOns\\AuctionPulse\\img\\"
 
 local function round(v) return math.floor((v or 0) + 0.5) end
 
@@ -73,17 +92,15 @@ end
 
 -- Your price as a percent of market value: above 100% sells slower.
 local function PctText(unit, value)
-    if not unit or not value or value <= 0 then return GREY .. "--|r" end
+    if not unit or not value or value <= 0 then return nil end
     local pct = round(unit / value * 100)
-    local color = pct <= 100 and GREEN or (pct <= 125 and YELLOW or RED)
+    local color = pct <= 100 and GREEN or (pct <= 125 and AMBER or RED)
     return color .. pct .. "%|r"
 end
 
 ---------------------------------------------------------------------------
 -- Data: your auctions grouped by item, with how each group is doing.
 ---------------------------------------------------------------------------
-local STATE_ORDER = { undercut = 1, unknown = 2, lowest = 3, sold = 4, ended = 5 }
-
 local function Collect()
     local DB, Sales, U = MR.Database, MR.Sales, MR.Undercut
     local now = time()
@@ -98,15 +115,18 @@ local function Collect()
         end
     end
 
-    -- Sold auctions whose money is on the way. Sales heard in chat and not
-    -- yet seen on the auction house list (no id) are still in the saved
-    -- active list: count them per item to mark those as sold.
+    -- Sold auctions whose money is on the way or in the mailbox. Sales heard
+    -- in chat and not yet seen on the auction house list (no id) are still in
+    -- the saved active list: count them per item to mark those as sold.
     local sold, heardBy = {}, {}
     for _, r in ipairs(Sales:List()) do
         sold[#sold + 1] = r
         if not r.id then
             local key = r.itemID or r.name
-            if key then heardBy[key] = heardBy[key] or {} ; table.insert(heardBy[key], r.sold or 0) end
+            if key then
+                heardBy[key] = heardBy[key] or {}
+                table.insert(heardBy[key], r.sold or 0)
+            end
         end
     end
 
@@ -173,98 +193,133 @@ local function Collect()
         end
 
         if g.state ~= "sold" and g.state ~= "ended" then
-            local live = g.n - g.sold
-            summary.n = summary.n + live
+            summary.n = summary.n + (g.n - g.sold)
             if g.state == "undercut" then summary.undercut = summary.undercut + g.undercut end
             summary.listed = summary.listed + (g.buyout or 0)
             if g.value then summary.market = summary.market + g.value * g.qty end
         end
     end
 
-    table.sort(groups, function(x, y)
-        local ox, oy = STATE_ORDER[x.state] or 9, STATE_ORDER[y.state] or 9
-        if ox ~= oy then return ox < oy end
-        return x.name < y.name
-    end)
+    table.sort(groups, function(x, y) return x.name < y.name end)
 
-    local onWay, onWayN, nextMail = 0, 0, nil
+    -- Sold: waiting for the mail, or already in the mailbox.
+    local waiting, inBox = {}, {}
+    summary.waiting, summary.waitingN, summary.inBox, summary.inBoxN = 0, 0, 0, 0
     for _, r in ipairs(sold) do
-        local left = (r.eta or 0) - now
-        if left > 0 then
-            onWay, onWayN = onWay + (r.total or 0), onWayN + 1
-            if not nextMail or left < nextMail then nextMail = left end
+        if (r.eta or 0) > now then
+            waiting[#waiting + 1] = r
+            summary.waiting, summary.waitingN = summary.waiting + (r.total or 0), summary.waitingN + 1
+        else
+            inBox[#inBox + 1] = r
+            summary.inBox, summary.inBoxN = summary.inBox + (r.total or 0), summary.inBoxN + 1
         end
     end
-    summary.onWay, summary.onWayN, summary.nextMail = onWay, onWayN, nextMail
-    return groups, sold, summary
+    table.sort(waiting, function(a, b) return (a.eta or 0) < (b.eta or 0) end)
+
+    -- Sold today and collected from the mail (AMT's ledger): count, money after the cut.
+    if MR.Ledger and MR.Ledger.Totals and MR.Ledger.TodayStart then
+        local ok, n, money = pcall(MR.Ledger.Totals, MR.Ledger, "sold", MR.Ledger.TodayStart())
+        if ok then summary.todayN, summary.today = n or 0, money or 0 end
+    end
+    return groups, waiting, inBox, summary
 end
 
 ---------------------------------------------------------------------------
--- The widget
+-- Look: fonts with a soft shadow, as the quest tracker reads over the world
 ---------------------------------------------------------------------------
-local WIDTH, ROW_H, HEAD_H, COLHEAD_H, FOOT_H = 330, 18, 22, 14, 18
-local COL_STATUS, COL_PCT, COL_MINE = 96, 38, 54
+local function MakeFont(name, base)
+    local f = CreateFont(name)
+    f:CopyFontObject(_G[base] or GameFontNormal)
+    local file, size = f:GetFont()
+    f:SetFont(file, size, "")
+    f:SetShadowOffset(1, -1)
+    f:SetShadowColor(0, 0, 0, 0.85)
+    return f
+end
+local FONT = {
+    header = MakeFont("AuctionPulseFontHeader", _G.GameFontNormalMed2 and "GameFontNormalMed2" or "GameFontNormal"),
+    title = MakeFont("AuctionPulseFontTitle", "GameFontNormal"),
+    text = MakeFont("AuctionPulseFontText", "GameFontHighlightSmall"),
+    zone = MakeFont("AuctionPulseFontZone", "GameFontNormalSmall"),
+}
 
-local frame, rows, title, summaryText, footLeft, footRight, colHead, collapseBtn = nil, {}, nil, nil, nil, nil, nil, nil
-local dirty = true
-local inCombat = false
-local lastRows = {}
+local WIDTH, HEADER_H, FOOT_LINE = 250, 24, 13
+local ROW_H = { section = 18, item = 17, detail = 14, note = 15 }
+local INDENT = 22 -- an item's line starts under its name, which begins after the icon
 
-local function SavePosition()
-    local point, _, relPoint, x, y = frame:GetPoint(1)
-    db.point = { point, relPoint, x, y }
+-- Dark in the middle, fading out to both sides.
+local function FadeBand(owner, layer, alpha, fadeLeft, fadeRight)
+    local parts = {}
+    local l = owner:CreateTexture(nil, layer)
+    local m = owner:CreateTexture(nil, layer)
+    local r = owner:CreateTexture(nil, layer)
+    l:SetPoint("TOPLEFT", owner, "TOPLEFT", -fadeLeft, 0)
+    l:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", -fadeLeft, 0)
+    l:SetWidth(fadeLeft)
+    r:SetPoint("TOPRIGHT", owner, "TOPRIGHT", fadeRight, 0)
+    r:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", fadeRight, 0)
+    r:SetWidth(fadeRight)
+    m:SetPoint("TOPLEFT", l, "TOPRIGHT")
+    m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+    m:SetColorTexture(0, 0, 0, alpha)
+    for i, t in ipairs({ l, r }) do
+        t:SetColorTexture(1, 1, 1, 1)
+        if t.SetGradient and CreateColor then
+            local clear, dark = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, alpha)
+            if i == 1 then t:SetGradient("HORIZONTAL", clear, dark) else t:SetGradient("HORIZONTAL", dark, clear) end
+        else
+            t:SetColorTexture(0, 0, 0, alpha / 2)
+        end
+    end
+    parts[1], parts[2], parts[3] = l, m, r
+    return parts
 end
 
-local function ApplyPosition()
-    frame:ClearAllPoints()
-    local p = db.point
-    if p and p[1] then
-        frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
-    else
-        frame:SetPoint("CENTER", UIParent, "CENTER", 300, 100)
+-- The tracker header's band: dark, fading at both ends, faint gold edges.
+local function HeaderBand(owner)
+    FadeBand(owner, "BACKGROUND", 0.6, 12, 12)
+    for _, edge in ipairs({ "TOP", "BOTTOM" }) do
+        local line = owner:CreateTexture(nil, "BORDER")
+        line:SetColorTexture(1, 0.82, 0, 0.33)
+        line:SetHeight(1)
+        line:SetPoint(edge .. "LEFT", owner, edge .. "LEFT", 0, 0)
+        line:SetPoint(edge .. "RIGHT", owner, edge .. "RIGHT", 0, 0)
     end
 end
 
-local function SmallButton(parent, text, tip)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(16, 16)
-    b.t = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    b.t:SetAllPoints()
-    b.t:SetText(text)
-    b:SetScript("OnEnter", function(self)
-        self.t:SetTextColor(1, 1, 1)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(tip)
-        GameTooltip:Show()
-    end)
-    b:SetScript("OnLeave", function(self)
-        self.t:SetTextColor(1, 0.82, 0)
-        GameTooltip:Hide()
-    end)
-    return b
+local function Chevron(parent, size)
+    local t = parent:CreateTexture(nil, "ARTWORK")
+    t:SetSize(size, size)
+    t:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], 1)
+    return t
+end
+local function SetChevron(t, open)
+    t:SetTexture(IMG .. (open and "chevron_down" or "chevron_right"))
 end
 
-local function GroupTooltip(row, g)
-    GameTooltip:SetOwner(row, "ANCHOR_LEFT")
-    local texture, quality = ItemLook(g.itemID)
+---------------------------------------------------------------------------
+-- Tooltips and clicks
+---------------------------------------------------------------------------
+local function GroupTooltip(owner, g)
+    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+    local _, quality = ItemLook(g.itemID)
     local _, _, _, hex = MR.QualityColor(quality)
     GameTooltip:AddLine((hex or "|cffffffff") .. g.name .. "|r")
     GameTooltip:AddDoubleLine("Your price each", g.mineHigh and g.mineHigh ~= g.mine
         and (Full(g.mine) .. " - " .. Full(g.mineHigh)) or Full(g.mine), 1, 1, 1, 1, 1, 1)
+    local st = g.stats
     if g.low then
         local color = g.state == "undercut" and RED or GREEN
         GameTooltip:AddDoubleLine("Lowest other seller", color .. MR.Money(g.low) .. "|r " .. GREY .. "(" .. MR.Ago(g.lowWhen) .. ")|r",
             1, 1, 1, 1, 1, 1)
     else
-        local st = g.stats
         GameTooltip:AddDoubleLine("Lowest other seller", GREY .. "no prices since you posted|r", 1, 1, 1, 1, 1, 1)
         if st and st.min then
             GameTooltip:AddDoubleLine("  last known lowest", Full(st.min) .. " " .. GREY .. "(" .. MR.Ago(st.ts) .. ")|r",
                 0.7, 0.7, 0.7, 1, 1, 1)
         end
     end
-    GameTooltip:AddDoubleLine("Market value", Full(g.value) .. "  " .. PctText(g.mine, g.value), 1, 1, 1, 1, 1, 1)
-    local st = g.stats
+    GameTooltip:AddDoubleLine("Market value", Full(g.value) .. "  " .. (PctText(g.mine, g.value) or ""), 1, 1, 1, 1, 1, 1)
     if st then
         if st.avg7 then GameTooltip:AddDoubleLine("7-day average", Full(st.avg7), 1, 1, 1, 1, 1, 1) end
         if st.trend then
@@ -304,8 +359,8 @@ local function GroupTooltip(row, g)
     GameTooltip:Show()
 end
 
-local function SoldTooltip(row, r)
-    GameTooltip:SetOwner(row, "ANCHOR_LEFT")
+local function SoldTooltip(owner, r)
+    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
     GameTooltip:AddLine(r.name or (r.itemID and ItemName(r.itemID)) or "Sold item")
     if r.qty then GameTooltip:AddDoubleLine("Quantity", MR.Commas(r.qty), 1, 1, 1, 1, 1, 1) end
     if r.total then GameTooltip:AddDoubleLine("Paid", Full(r.total), 1, 1, 1, 1, 1, 1) end
@@ -319,7 +374,8 @@ end
 
 local function OpenItem(id, link)
     if IsModifiedClick and IsModifiedClick("CHATLINK") then
-        local l = link or (MR.ItemInfo(id) and MR.ItemInfo(id).link)
+        local info = MR.ItemInfo(id)
+        local l = link or (info and info.link)
         if l and ChatEdit_InsertLink then ChatEdit_InsertLink(l) end
         return
     end
@@ -329,299 +385,416 @@ local function OpenItem(id, link)
     end
 end
 
+---------------------------------------------------------------------------
+-- The widget
+---------------------------------------------------------------------------
+local frame, header, content, chevron, title, countText, statusText, foot1L, foot1R, foot2L, foot2R, background
+local rows = {}
+local dirty = true
+local inCombat = false
+
+local function SavePosition()
+    -- Kept by the top left corner, so it grows downwards like a tracker.
+    local left, top = frame:GetLeft(), frame:GetTop()
+    if not left or not top then return end
+    db.point = { "TOPLEFT", "BOTTOMLEFT", left, top }
+end
+
+local function ApplyPosition()
+    frame:ClearAllPoints()
+    local p = db.point
+    if p and p[1] then
+        frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+    else
+        frame:SetPoint("TOPLEFT", UIParent, "CENTER", 150, 150)
+    end
+end
+
+local function OpenOptions()
+    if ns.category then Settings.OpenToCategory(ns.category:GetID()) end
+end
+
 local function CreateRow(i)
-    local row = CreateFrame("Button", nil, frame)
-    row:SetHeight(ROW_H)
-    row:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -(HEAD_H + COLHEAD_H + (i - 1) * ROW_H))
-    row:SetPoint("RIGHT", frame, "RIGHT", -4, 0)
+    local row = CreateFrame("Button", nil, content)
     row:RegisterForClicks("LeftButtonUp")
 
-    row.hl = row:CreateTexture(nil, "HIGHLIGHT")
+    row.hl = row:CreateTexture(nil, "BACKGROUND")
     row.hl:SetAllPoints()
-    row.hl:SetColorTexture(1, 1, 1, 0.08)
+    row.hl:SetColorTexture(1, 1, 1, 0.07)
+    row.hl:Hide()
+
+    row.chevron = Chevron(row, 12)
+    row.chevron:SetPoint("CENTER", row, "LEFT", 8, 0)
 
     row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(16, 16)
-    row.icon:SetPoint("LEFT", 2, 0)
+    row.icon:SetSize(15, 15)
+    row.icon:SetPoint("LEFT", row, "LEFT", 1, 0)
     row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 
-    row.status = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.status:SetPoint("RIGHT", -2, 0)
-    row.status:SetWidth(COL_STATUS)
-    row.status:SetJustifyH("RIGHT")
+    row.right = row:CreateFontString(nil, "OVERLAY")
+    row.right:SetFontObject(FONT.text)
+    row.right:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    row.right:SetJustifyH("RIGHT")
 
-    row.pct = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.pct:SetPoint("RIGHT", row.status, "LEFT", -4, 0)
-    row.pct:SetWidth(COL_PCT)
-    row.pct:SetJustifyH("RIGHT")
-
-    row.mine = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.mine:SetPoint("RIGHT", row.pct, "LEFT", -4, 0)
-    row.mine:SetWidth(COL_MINE)
-    row.mine:SetJustifyH("RIGHT")
-
-    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.name:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
-    row.name:SetPoint("RIGHT", row.mine, "LEFT", -4, 0)
-    row.name:SetJustifyH("LEFT")
-    row.name:SetWordWrap(false)
+    row.left = row:CreateFontString(nil, "OVERLAY")
+    row.left:SetFontObject(FONT.text)
+    row.left:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
+    row.left:SetJustifyH("LEFT")
+    row.left:SetWordWrap(false)
 
     row:SetScript("OnEnter", function(self)
-        if self.group then GroupTooltip(self, self.group)
-        elseif self.sale then SoldTooltip(self, self.sale) end
+        local s = self.spec
+        if not s then return end
+        if s.group then
+            for _, r in ipairs(rows) do if r.spec and r.spec.group == s.group then r.hl:Show() end end
+            GroupTooltip(self, s.group)
+        elseif s.sale then
+            self.hl:Show()
+            SoldTooltip(self, s.sale)
+        elseif s.tip then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:AddLine(s.tip, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
     end)
-    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row:SetScript("OnLeave", function()
+        for _, r in ipairs(rows) do r.hl:Hide() end
+        GameTooltip:Hide()
+    end)
     row:SetScript("OnClick", function(self)
-        local id = (self.group and self.group.itemID) or (self.sale and self.sale.itemID)
-        if id then OpenItem(id, (self.group and self.group.link) or (self.sale and self.sale.link)) end
+        local s = self.spec
+        if not s then return end
+        if s.kind == "section" then
+            db.closed[s.key] = not db.closed[s.key] or nil
+            ns.Refresh()
+            return
+        end
+        local id = (s.group and s.group.itemID) or (s.sale and s.sale.itemID)
+        if id then OpenItem(id, (s.group and s.group.link) or (s.sale and s.sale.link)) end
     end)
     rows[i] = row
     return row
 end
 
-local function SetRow(i, kind, data)
+-- Puts one row at y (from the content's top) and returns its height.
+local function PlaceRow(i, y, s)
     local row = rows[i] or CreateRow(i)
-    row.group, row.sale = nil, nil
-    row.icon:Show()
-    row.name:SetTextColor(1, 1, 1)
-    row.mine:SetText("")
-    row.pct:SetText("")
-    row.status:SetText("")
-    row:EnableMouse(kind ~= "label")
+    row.spec = s
+    local h = ROW_H[s.kind] or 15
+    row:SetHeight(h)
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+    row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -y)
+    row.hl:Hide()
 
-    if kind == "label" then
-        row.icon:Hide()
-        row.name:SetPoint("LEFT", row, "LEFT", 2, 0)
-        row.name:SetText(data)
+    local leftX = 0
+    if s.kind == "section" then
+        row.chevron:Show()
+        SetChevron(row.chevron, not s.closed)
+        leftX = 18
     else
-        row.name:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
+        row.chevron:Hide()
+    end
+    if s.kind == "item" then
+        row.icon:Show()
+        row.icon:SetTexture(s.icon or 134400)
+        leftX = INDENT - 2
+    else
+        row.icon:Hide()
+    end
+    if s.kind == "detail" then leftX = INDENT end
+
+    local fontFor = { section = FONT.zone, item = FONT.title, detail = FONT.text, note = FONT.text }
+    row.left:SetFontObject(fontFor[s.kind] or FONT.text)
+    row.right:SetFontObject(s.kind == "item" and FONT.text or (fontFor[s.kind] or FONT.text))
+    row.left:ClearAllPoints()
+    row.left:SetPoint("LEFT", row, "LEFT", leftX, 0)
+    row.left:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
+    local c = s.color or C.white
+    row.left:SetTextColor(c[1], c[2], c[3])
+    row.right:SetTextColor(1, 1, 1)
+    row.left:SetText(s.left or "")
+    row.right:SetText(s.right or "")
+    row:EnableMouse(s.kind ~= "note" or s.tip ~= nil)
+    row:Show()
+    return h
+end
+
+-- Builds the list of rows to show.
+local SECTIONS = {
+    { key = "undercut", label = "Undercut", color = C.red },
+    { key = "unknown", label = "No new prices", color = C.amber },
+    { key = "lowest", label = "Lowest price", color = C.green },
+    { key = "ended", label = "Expired", color = C.grey },
+}
+
+local function DetailLine(g)
+    local parts = {}
+    if g.sold > 0 then parts[#parts + 1] = GREEN .. g.sold .. " sold|r" end
+    if g.state == "undercut" then
+        local under = g.mine and g.mine > 0 and round((g.mine - g.low) / g.mine * 100) or nil
+        parts[#parts + 1] = RED .. "now " .. Short(g.low) .. (under and under > 0 and (" (-" .. under .. "%)") or "") .. "|r"
+        if g.n > 1 then parts[#parts] = parts[#parts] .. RED .. " " .. g.undercut .. "/" .. g.n .. "|r" end
+    elseif g.state == "lowest" then
+        parts[#parts + 1] = GREEN .. "lowest|r" .. TAN .. ", next " .. Short(g.low) .. "|r"
+    elseif g.state == "ended" then
+        parts[#parts + 1] = GREY .. "expired - it's in your mailbox|r"
+    else
+        parts[#parts + 1] = AMBER .. "no prices since you posted|r"
+    end
+    local pct = PctText(g.mine, g.value)
+    if pct and g.state ~= "ended" then parts[#parts + 1] = pct .. TAN .. " of market|r" end
+    return table.concat(parts, TAN .. " · |r")
+end
+
+local function BuildSpecs(groups, waiting, inBox)
+    local specs, shown, hidden = {}, 0, 0
+    local max = db.maxRows or 12
+    local byState = {}
+    for _, g in ipairs(groups) do
+        if g.state ~= "sold" then
+            byState[g.state] = byState[g.state] or {}
+            table.insert(byState[g.state], g)
+        end
     end
 
-    if kind == "group" then
-        local g = data
-        row.group = g
-        local texture, quality = ItemLook(g.itemID)
-        row.icon:SetTexture(texture or 134400)
-        local _, _, _, hex = MR.QualityColor(quality)
-        local live = g.n - g.sold
-        local count = live > 1 and (" " .. GREY .. "x" .. live .. "|r") or ""
-        row.name:SetText((hex or "|cffffffff") .. g.name .. "|r" .. count)
-        row.name:SetAlpha((g.state == "sold" or g.state == "ended") and 0.6 or 1)
-        row.mine:SetText(Short(g.mine))
-        row.pct:SetText(PctText(g.mine, g.value))
-        local s
-        if g.state == "undercut" then
-            s = RED .. Short(g.low) .. "|r"
-            if g.n > 1 then s = RED .. g.undercut .. "/" .. g.n .. "|r " .. s end
-            s = s .. " " .. GREY .. LeftText(g.left) .. "|r"
-        elseif g.state == "lowest" then
-            s = GREEN .. "lowest|r " .. GREY .. LeftText(g.left) .. "|r"
-        elseif g.state == "sold" then
-            s = GREEN .. "sold|r"
-        elseif g.state == "ended" then
-            s = GREY .. "expired|r"
-        else
-            s = ORANGE .. "no news|r " .. GREY .. LeftText(g.left) .. "|r"
-        end
-        if g.sold > 0 and g.state ~= "sold" then s = GREEN .. g.sold .. " sold|r " .. s end
-        row.status:SetText(s)
-    elseif kind == "sold" then
-        local r = data
-        row.sale = r
-        local texture = r.itemID and select(1, ItemLook(r.itemID)) or nil
-        row.icon:SetTexture(texture or 133784) -- coin icon
-        local name = r.name or (r.itemID and ItemName(r.itemID)) or "Sold item"
-        row.name:SetText(name .. (r.qty and r.qty > 1 and (" " .. GREY .. "x" .. r.qty .. "|r") or ""))
-        row.name:SetAlpha(1)
-        row.mine:SetText(r.total and Short(r.total) or "")
-        local left = (r.eta or 0) - time()
-        if left > 0 then
-            row.status:SetText(GREEN .. (r.exact and "mail " or "mail <") .. MR.Sales.Countdown(left) .. "|r")
-        else
-            row.status:SetText(YELLOW .. "in mailbox|r")
-        end
-    elseif kind == "label" then
-        row.name:SetAlpha(1)
+    local function section(key, label, color, right, n)
+        local closed = db.closed[key] and true or false
+        specs[#specs + 1] = { kind = "section", key = key, left = label, color = color, right = right, closed = closed }
+        return closed
     end
-    row:Show()
+
+    for _, sec in ipairs(SECTIONS) do
+        local list = byState[sec.key]
+        if list and #list > 0 then
+            local n = 0
+            for _, g in ipairs(list) do n = n + (g.n - g.sold) end
+            local closed = section(sec.key, sec.label, sec.color, TAN .. n .. "|r")
+            if not closed then
+                for _, g in ipairs(list) do
+                    if shown >= max then
+                        hidden = hidden + 1
+                    else
+                        shown = shown + 1
+                        local texture, quality = ItemLook(g.itemID)
+                        local _, _, _, hex = MR.QualityColor(quality)
+                        if not quality or quality <= 1 then hex = GOLD end
+                        local live = g.n - g.sold
+                        local left = (hex or GOLD) .. g.name .. "|r" .. (live > 1 and (TAN .. " x" .. live .. "|r") or "")
+                        local right = Short(g.mine)
+                        specs[#specs + 1] = { kind = "item", group = g, icon = texture, left = left, right = right }
+                        specs[#specs + 1] = { kind = "detail", group = g, left = DetailLine(g), color = C.tan,
+                            right = g.state ~= "ended" and (GREY .. LeftText(g.left) .. "|r") or "" }
+                    end
+                end
+            end
+        end
+    end
+
+    if db.showSold then
+        local function soldSection(key, label, list, total, isWaiting)
+            if #list == 0 then return end
+            local closed = section(key, label, isWaiting and C.green or C.gold,
+                TAN .. #list .. " · |r" .. Short(total))
+            if closed then return end
+            for _, r in ipairs(list) do
+                if shown >= max then
+                    hidden = hidden + 1
+                else
+                    shown = shown + 1
+                    local name = r.name or (r.itemID and ItemName(r.itemID)) or "Sold item"
+                    local qty = r.qty and r.qty > 1 and (TAN .. " x" .. r.qty .. "|r") or ""
+                    local right
+                    if isWaiting then
+                        right = GREEN .. (r.exact and "" or "<") .. MR.Sales.Countdown((r.eta or 0) - time()) .. "|r"
+                    else
+                        right = r.total and Short(r.total) or ""
+                    end
+                    specs[#specs + 1] = { kind = "item", sale = r, left = GOLD .. name .. "|r" .. qty,
+                        icon = r.itemID and (ItemLook(r.itemID)) or 133784,
+                        right = isWaiting and ((r.total and (Short(r.total) .. "  ") or "") .. right) or right }
+                end
+            end
+        end
+        soldSection("waiting", "Sold - waiting for mail", waiting, ns.summary.waiting, true)
+        soldSection("mailbox", "In your mailbox", inBox, ns.summary.inBox, false)
+    end
+
+    if hidden > 0 then
+        specs[#specs + 1] = { kind = "note", left = GREY .. "+" .. hidden .. " more - open Advanced Market Tool|r",
+            tip = "Raise \"Items shown\" in Settings -> Auction Pulse to list more." }
+    end
+    if #groups == 0 and #waiting == 0 and #inBox == 0 then
+        specs[#specs + 1] = { kind = "note", left = GREY .. "No auctions saved yet - visit the auction house once.|r" }
+    end
+    return specs
 end
 
 function ns.Refresh()
     if not frame then return end
     dirty = false
-    if not db.shown or (db.hideCombat and inCombat) then
-        frame:Hide()
-        return
-    end
-    if not Ready() then
+    if not db.shown or (db.hideCombat and inCombat) or not Ready() then
         frame:Hide()
         return
     end
 
-    local ok, groups, sold, summary = pcall(Collect)
+    local ok, groups, waiting, inBox, summary = pcall(Collect)
     if not ok then
         frame:Hide()
         if MR.Debug then MR:Debug("AuctionPulse: " .. tostring(groups)) end
         return
     end
+    ns.summary = summary
 
-    local hasSold = db.showSold and #sold > 0
+    local hasSold = db.showSold and (#waiting > 0 or #inBox > 0)
     if #groups == 0 and not hasSold and db.hideEmpty then
         frame:Hide()
         return
     end
 
-    -- Title: how things stand at a glance.
+    -- Header: count after the title, how things stand at the right.
+    countText:SetText(summary.n > 0 and (WHITE .. summary.n .. "|r") or "")
     local s
     if summary.undercut > 0 then
         s = RED .. summary.undercut .. " undercut|r"
+    elseif summary.waitingN > 0 then
+        s = GREEN .. Short(summary.waiting) .. " coming|r"
     elseif summary.n > 0 then
         s = GREEN .. "all lowest|r"
         for _, g in ipairs(groups) do
-            if g.state == "unknown" then s = GREY .. summary.n .. " active|r" break end
+            if g.state == "unknown" then s = TAN .. summary.n .. " active|r" break end
         end
     else
-        s = GREY .. "no auctions|r"
+        s = ""
     end
-    if summary.onWayN > 0 then s = s .. "  " .. YELLOW .. Short(summary.onWay) .. "|r" end
-    summaryText:SetText(s)
+    statusText:SetText(s)
+    SetChevron(chevron, not db.collapsed)
 
-    local n = 0
+    local y, n = 4, 0
     if not db.collapsed then
-        local max = db.maxRows or 12
-        for _, g in ipairs(groups) do
-            if n >= max then break end
+        for _, spec in ipairs(BuildSpecs(groups, waiting, inBox)) do
             n = n + 1
-            SetRow(n, "group", g)
-        end
-        if #groups > max then
-            -- the overflow line replaces the last row
-            SetRow(n, "label", GREY .. "+" .. (#groups - max + 1) .. " more items - open Advanced Market Tool|r")
-        end
-        if #groups == 0 then
-            n = n + 1
-            SetRow(n, "label", GREY .. "No auctions saved. Visit the auction house once.|r")
-        end
-        if hasSold and n < max + 4 then
-            n = n + 1
-            SetRow(n, "label", YELLOW .. "Sold|r " .. GREY .. "- money on the way|r")
-            for _, r in ipairs(sold) do
-                if n >= max + 4 then break end
-                n = n + 1
-                SetRow(n, "sold", r)
-            end
+            local h = PlaceRow(n, y, spec)
+            y = y + h + (spec.kind == "detail" and 3 or 0)
         end
     end
-    for i = n + 1, #rows do rows[i]:Hide() end
-    lastRows.n = n
+    for i = n + 1, #rows do
+        rows[i]:Hide()
+        rows[i].spec = nil
+    end
 
-    colHead:SetShown(not db.collapsed)
-    footLeft:SetShown(not db.collapsed)
-    footRight:SetShown(not db.collapsed)
-    if not db.collapsed then
-        footLeft:SetText(GREY .. "Listed|r " .. Short(summary.listed) .. GREY .. "  market|r " .. Short(summary.market))
-        footRight:SetText(GREY .. "prices " .. (summary.fresh and MR.Ago(summary.fresh) or "--") .. "|r")
-        frame:SetHeight(HEAD_H + COLHEAD_H + n * ROW_H + FOOT_H + 4)
+    local showFoot = not db.collapsed
+    for _, fs in ipairs({ foot1L, foot1R, foot2L, foot2R }) do fs:SetShown(showFoot) end
+    background:SetShown(db.background and not db.collapsed)
+    content:SetShown(not db.collapsed)
+    if showFoot then
+        foot1L:SetText(TAN .. "Sold today|r " .. WHITE .. (summary.todayN or 0) .. "|r"
+            .. ((summary.today or 0) > 0 and (TAN .. " · |r" .. Short(summary.today)) or ""))
+        local mail = summary.waiting + summary.inBox
+        foot1R:SetText(mail > 0 and (TAN .. "In the mail|r " .. Short(mail)) or "")
+        foot2L:SetText(GREY .. "Listed " .. Short(summary.listed) .. " · market " .. Short(summary.market) .. "|r")
+        foot2R:SetText(GREY .. "prices " .. (summary.fresh and MR.Ago(summary.fresh) or "--") .. "|r")
+        y = y + 4
+        content:SetHeight(y)
+        frame:SetHeight(HEADER_H + y + 2 * FOOT_LINE + 6)
     else
-        frame:SetHeight(HEAD_H + 2)
+        frame:SetHeight(HEADER_H)
     end
-    collapseBtn.t:SetText(db.collapsed and "+" or "-")
     frame:Show()
 end
 
 function ns.MarkDirty() dirty = true end
 
 local function CreateWidget()
-    frame = CreateFrame("Frame", "AuctionPulseFrame", UIParent, "BackdropTemplate")
+    frame = CreateFrame("Frame", "AuctionPulseFrame", UIParent)
     frame:SetSize(WIDTH, 100)
-    frame:SetFrameStrata("MEDIUM")
+    frame:SetFrameStrata("LOW")
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Buttons\\WHITE8x8",
-        edgeSize = 1,
-    })
-    frame:SetBackdropColor(0.05, 0.05, 0.07, 0.85)
-    frame:SetBackdropBorderColor(0, 0, 0, 1)
-    frame:SetScript("OnDragStart", function(self)
-        if not db.locked then self:StartMoving() end
-    end)
-    frame:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        SavePosition()
-    end)
     frame:SetScale(db.scale or 1)
     ApplyPosition()
 
-    local bar = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
-    bar:SetPoint("TOPLEFT", 1, -1)
-    bar:SetPoint("TOPRIGHT", -1, -1)
-    bar:SetHeight(HEAD_H - 2)
-    bar:SetColorTexture(0.18, 0.14, 0.05, 0.9)
+    -- Soft dark band behind the list (not the header), fading to both sides.
+    local bgHolder = CreateFrame("Frame", nil, frame)
+    bgHolder:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_H)
+    bgHolder:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    bgHolder:SetFrameLevel(frame:GetFrameLevel())
+    local bgParts = FadeBand(bgHolder, "BACKGROUND", 0.4, 10, 28)
+    background = {
+        SetShown = function(_, v) for _, t in ipairs(bgParts) do t:SetShown(v) end end,
+    }
 
-    local icon = frame:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture("Interface\\AddOns\\AuctionPulse\\img\\icon")
-    icon:SetSize(16, 16)
-    icon:SetPoint("TOPLEFT", 4, -3)
-
-    title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("LEFT", icon, "RIGHT", 4, 0)
-    title:SetText("My Auctions")
-
-    local close = SmallButton(frame, "x", "Hide (/apulse to show again)")
-    close:SetPoint("TOPRIGHT", -3, -3)
-    close:SetScript("OnClick", function()
-        db.shown = false
-        ns.Refresh()
-        Print("hidden. /apulse shows it again.")
+    header = CreateFrame("Button", nil, frame)
+    header:SetPoint("TOPLEFT")
+    header:SetPoint("TOPRIGHT")
+    header:SetHeight(HEADER_H)
+    header:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    header:RegisterForDrag("LeftButton")
+    HeaderBand(header)
+    header:SetScript("OnDragStart", function(self)
+        if db.locked then return end
+        self.dragged = true
+        frame:StartMoving()
     end)
-    collapseBtn = SmallButton(frame, "-", "Collapse / expand")
-    collapseBtn:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    collapseBtn:SetScript("OnClick", function()
-        db.collapsed = not db.collapsed
-        ns.Refresh()
+    header:SetScript("OnDragStop", function()
+        frame:StopMovingOrSizing()
+        SavePosition()
+        ApplyPosition()
     end)
-
-    summaryText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    summaryText:SetPoint("RIGHT", collapseBtn, "LEFT", -6, 0)
-    summaryText:SetJustifyH("RIGHT")
-
-    colHead = CreateFrame("Frame", nil, frame)
-    colHead:SetPoint("TOPLEFT", 4, -HEAD_H)
-    colHead:SetPoint("TOPRIGHT", -4, -HEAD_H)
-    colHead:SetHeight(COLHEAD_H)
-    local function head(text, width, anchor, x)
-        local fs = colHead:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        fs:SetJustifyH("RIGHT")
-        if width then fs:SetWidth(width) end
-        fs:SetPoint("RIGHT", anchor, anchor == colHead and "RIGHT" or "LEFT", x, 0)
-        fs:SetText(text)
-        return fs
-    end
-    local hStatus = head("Lowest / left", COL_STATUS, colHead, -2)
-    local hPct = head("Mkt", COL_PCT, hStatus, -4)
-    local hMine = head("Yours", COL_MINE, hPct, -4)
-    local hItem = colHead:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    hItem:SetPoint("LEFT", 22, 0)
-    hItem:SetText("Item")
-    local tipFrame = CreateFrame("Frame", nil, colHead)
-    tipFrame:SetAllPoints()
-    tipFrame:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Columns")
-        GameTooltip:AddLine("Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Lowest: the cheapest other seller seen since you posted - red when it's under yours. Prices come from your scans and the ones other players share through Advanced Market Tool.", 1, 1, 1, true)
+    header:SetScript("OnClick", function(self, button)
+        if self.dragged then self.dragged = false return end
+        if button == "RightButton" then
+            OpenOptions()
+        else
+            db.collapsed = not db.collapsed
+            ns.Refresh()
+        end
+    end)
+    header:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("Auction Pulse")
+        GameTooltip:AddLine("Click: fold / unfold. Right-click: settings." .. (db.locked and "" or " Drag: move."), 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    tipFrame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    header:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+    chevron = Chevron(header, 12)
+    chevron:SetPoint("CENTER", header, "LEFT", 10, 0)
+    local glow = header:CreateTexture(nil, "HIGHLIGHT")
+    glow:SetAllPoints(chevron)
+    glow:SetTexture(IMG .. "chevron_down")
+    glow:SetBlendMode("ADD")
+    glow:SetAlpha(0.6)
 
-    footLeft = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    footLeft:SetPoint("BOTTOMLEFT", 6, 4)
-    footRight = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    footRight:SetPoint("BOTTOMRIGHT", -6, 4)
+    title = header:CreateFontString(nil, "OVERLAY")
+    title:SetFontObject(FONT.header)
+    title:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+    title:SetPoint("LEFT", header, "LEFT", 20, 0)
+    title:SetText("Auctions")
+
+    countText = header:CreateFontString(nil, "OVERLAY")
+    countText:SetFontObject(FONT.text)
+    countText:SetPoint("LEFT", title, "RIGHT", 6, 0)
+
+    statusText = header:CreateFontString(nil, "OVERLAY")
+    statusText:SetFontObject(FONT.text)
+    statusText:SetPoint("RIGHT", header, "RIGHT", -6, 0)
+
+    content = CreateFrame("Frame", nil, frame)
+    content:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, 0)
+    content:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, 0)
+    content:SetHeight(1)
+
+    local function footText(point, anchor, x, y)
+        local fs = frame:CreateFontString(nil, "OVERLAY")
+        fs:SetFontObject(FONT.text)
+        fs:SetPoint(point, anchor, point == "TOPLEFT" and "BOTTOMLEFT" or "BOTTOMRIGHT", x, y)
+        return fs
+    end
+    foot1L = footText("TOPLEFT", content, 0, 0)
+    foot1R = footText("TOPRIGHT", content, 0, 0)
+    foot2L = footText("TOPLEFT", content, 0, -FOOT_LINE)
+    foot2R = footText("TOPRIGHT", content, 0, -FOOT_LINE)
 
     -- Refresh at most once a second when data changed; every second anyway
     -- while sold money is counting down, else every 30 seconds (time left).
@@ -631,16 +804,19 @@ local function CreateWidget()
         local t = GetTime()
         if t < nextRun then return end
         nextRun = t + 1
-        local tickEvery = (db.showSold and frame:IsShown() and not db.collapsed) and 1 or 30
         if dirty or t >= nextTick then
-            nextTick = t + tickEvery
+            local ticking = frame:IsShown() and not db.collapsed and db.showSold
+                and ns.summary and (ns.summary.waitingN or 0) > 0
+            nextTick = t + (ticking and 1 or 30)
             ns.Refresh()
         end
     end)
 end
 
 function ns.ApplyScale()
-    if frame then frame:SetScale(db.scale or 1) end
+    if not frame then return end
+    frame:SetScale(db.scale or 1)
+    ApplyPosition()
 end
 
 function ns.ResetPosition()
@@ -650,10 +826,9 @@ end
 
 function ns.Toggle()
     db.shown = not db.shown
-    if db.shown and db.hideEmpty then
-        local ok, groups, sold = false, nil, nil
-        if Ready() then ok, groups, sold = pcall(Collect) end
-        if ok and type(groups) == "table" and #groups == 0 and #sold == 0 then
+    if db.shown and db.hideEmpty and Ready() then
+        local ok, groups, waiting, inBox = pcall(Collect)
+        if ok and #groups == 0 and #waiting == 0 and #inBox == 0 then
             Print("no auctions to show yet - visit the auction house once so Advanced Market Tool sees them.")
         end
     end
@@ -672,7 +847,7 @@ end
 ---------------------------------------------------------------------------
 if MR and MR.RegisterCallback then
     for _, ev in ipairs({ "UNDERCUT_UPDATED", "SALES_UPDATED", "DATA_UPDATED", "ITEM_PRICE_UPDATED",
-        "LISTINGS_UPDATED", "MARKET_READY", "NAMES_UPDATED" }) do
+        "LISTINGS_UPDATED", "MARKET_READY", "NAMES_UPDATED", "LEDGER_UPDATED" }) do
         MR:RegisterCallback(ev, ns.MarkDirty)
     end
 end
@@ -689,6 +864,9 @@ events:SetScript("OnEvent", function(_, event, arg1)
         for k, v in pairs(ns.DEFAULTS) do
             if db[k] == nil then db[k] = v end
         end
+        db.closed = db.closed or {}
+        -- 1.0 saved the widget by any corner: start from the default place once.
+        if db.point and db.point[1] ~= "TOPLEFT" then db.point = nil end
         if not MR then
             Print("needs Advanced Market Tool.")
             return
@@ -710,14 +888,14 @@ SlashCmdList.AUCTIONPULSE = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
     if msg == "lock" then
         db.locked = not db.locked
-        Print(db.locked and "locked." or "unlocked - drag the widget to move it.")
+        Print(db.locked and "locked." or "unlocked - drag the header to move it.")
     elseif msg == "reset" then
         ns.ResetPosition()
         db.shown = true
         ns.Refresh()
         Print("moved back to the middle of the screen.")
     elseif msg == "options" or msg == "config" then
-        if ns.category then Settings.OpenToCategory(ns.category:GetID()) end
+        OpenOptions()
     else
         ns.Toggle()
     end
@@ -726,7 +904,7 @@ end
 function AuctionPulse_OnAddonCompartmentClick(_, button)
     if not db then return end
     if button == "RightButton" then
-        if ns.category then Settings.OpenToCategory(ns.category:GetID()) end
+        OpenOptions()
     else
         ns.Toggle()
     end
