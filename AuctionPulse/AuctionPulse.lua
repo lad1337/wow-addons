@@ -636,10 +636,9 @@ local function BuildSpecs(groups, waiting, inBox)
     end
 
     if db.showSold then
-        local function soldSection(key, label, list, total, isWaiting)
+        local function soldSection(key, label, list, isWaiting)
             if #list == 0 then return end
-            local closed = section(key, label, isWaiting and C.green or C.gold,
-                TAN .. #list .. "|r" .. ((total or 0) > 0 and (TAN .. " · |r" .. Short(total)) or ""))
+            local closed = section(key, label, isWaiting and C.green or C.gold, TAN .. #list .. "|r")
             if closed then return end
             for _, r in ipairs(list) do
                 if shown >= max then
@@ -660,8 +659,8 @@ local function BuildSpecs(groups, waiting, inBox)
                 end
             end
         end
-        soldSection("waiting", "Sold - waiting for mail", waiting, ns.summary.waiting, true)
-        soldSection("mailbox", "In your mailbox", inBox, ns.summary.inBox, false)
+        soldSection("waiting", "Sold - waiting for mail", waiting, true)
+        soldSection("mailbox", "In your mailbox", inBox, false)
     end
 
     if hidden > 0 then
