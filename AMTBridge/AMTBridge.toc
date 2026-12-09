@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: AMT Bridge
+## Notes: Hands Advanced Market Tool's prices and price history to addons that read Auctionator's data (Forever Portfolio): works with Auctionator turned off, or fills Auctionator's database while it's on. /amtbridge
+## Version: 1.0
+## IconTexture: Interface\AddOns\AMTBridge\img\icon
+## RequiredDeps: AdvancedMarketTool
+## SavedVariables: AMTBridgeDB
+## AddonCompartmentFunc: AMTBridge_OnAddonCompartmentClick
+
+AMTBridge.lua
+Options.lua
