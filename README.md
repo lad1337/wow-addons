@@ -91,11 +91,11 @@ away from the auction house. Click an item to open it in Advanced Market Tool.<b
 <td>
 <b>AMT Bridge</b> · <code>AMTBridge</code><br>
 Lets Advanced Market Tool be your auction tool while Forever Portfolio (and other addons that read
-Auctionator) still gets prices <i>and</i> price history. With Auctionator turned off (recommended), AMT
+Auctionator) still gets prices <i>and</i> price history. With Auctionator turned off (recommended), AMT (or the bridge itself)
 answers for it and the bridge adds Auctionator's price database (worked out from AMT's history) and its
 "scan complete" event. With Auctionator on, AMT's prices and missing history days are written into
 Auctionator's database. Pick lowest buyout (like Auctionator) or AMT's market value as the price.<br>
-<sub>Setup: <code>/amtbridge</code> (status) or Settings → AMT Bridge · <code>/amtbridge sync|options</code> · needs AdvancedMarketTool</sub>
+<sub>Setup: <code>/amtbridge</code> (status) or Settings → AMT Bridge · <code>/amtbridge sync|debug|options</code> · needs AdvancedMarketTool</sub>
 </td>
 </tr>
 </table>

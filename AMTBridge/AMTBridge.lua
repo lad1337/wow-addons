@@ -235,14 +235,96 @@ function EventBus:Fire(_, ev, ...)
     end
 end
 
+-- Is the real Auctionator loaded / turned on for this character?
+local function AuctionatorLoaded()
+    local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+    return f and f("Auctionator") and true or false
+end
+local function AuctionatorEnabled()
+    local who = UnitName("player")
+    if C_AddOns and C_AddOns.GetAddOnEnableState then
+        local ok, st = pcall(C_AddOns.GetAddOnEnableState, "Auctionator", who)
+        if ok and type(st) == "number" then return st > 0 end
+    end
+    if GetAddOnEnableState then
+        local ok, st = pcall(GetAddOnEnableState, who, "Auctionator")
+        if ok and type(st) == "number" then return st > 0 end
+    end
+    return false
+end
+ns.AuctionatorLoaded, ns.AuctionatorEnabled = AuctionatorLoaded, AuctionatorEnabled
+
 -- Which Auctionator other addons see.
+local ownStandIn -- ours, when AMT didn't make one
 local function Mode()
     if Auctionator == nil then return "none" end
-    if MR and MR.AuctionatorStandIn and Auctionator == MR.AuctionatorStandIn then return "standin" end
-    if Auctionator.Database and Auctionator.Database == Database then return "standin" end
+    if AuctionatorLoaded() and Auctionator ~= ownStandIn and Auctionator ~= (MR and MR.AuctionatorStandIn) then
+        return "real"
+    end
+    if Auctionator.Database == Database then return "standin" end
+    if Auctionator == ownStandIn or (MR and Auctionator == MR.AuctionatorStandIn) then return "standin" end
     return "real"
 end
 ns.Mode = Mode
+
+-- Auctionator's published price functions answered from AMT, for when AMT
+-- didn't set up its own stand-in (it decides at its load whether
+-- Auctionator is installed; Forever's client can answer that differently).
+local function BuildV1()
+    local API = MR.API
+    local function idOf(item)
+        if type(item) == "number" then return item end
+        if type(item) == "string" then return tonumber(item:match("item:(%d+)")) end
+    end
+    local function price(item)
+        local id = idOf(item)
+        if not id then return nil end
+        if Basis() == "market" and API.GetMarketValue then
+            local v = API.GetMarketValue(id)
+            if v then return v end
+        end
+        return API.GetPrice and API.GetPrice(id) or nil
+    end
+    local function age(item)
+        local s = API.GetPriceAge and API.GetPriceAge(idOf(item) or 0)
+        if not s then return nil end
+        local d = floor(s / DAY)
+        return d <= 21 and d or nil
+    end
+    local function vendor(item)
+        local id = idOf(item)
+        return id and API.GetVendorPrice and API.GetVendorPrice(id) or nil
+    end
+    local function search(_, terms)
+        if not (MR.Scanner and MR.Scanner.ahOpen and MR.MainFrame) or type(terms) ~= "table" then return end
+        local first = terms[1]
+        if type(first) == "table" then first = first.searchString end
+        if type(first) ~= "string" or first == "" then return end
+        first = first:match('^"?([^";]*)') or first
+        pcall(function()
+            MR.MainFrame:Create():Show()
+            MR.MainFrame:Select("browse")
+            local browse = MR.MainFrame.tabs.browse and MR.MainFrame.tabs.browse.frame
+            if browse and browse.SearchFor then browse:SearchFor(first) end
+        end)
+    end
+    local v1 = {}
+    v1.GetAuctionPriceByItemID = function(_, id) return price(id) end
+    v1.GetAuctionPriceByItemLink = function(_, link) return price(link) end
+    v1.GetAuctionAgeByItemID = function(_, id) return age(id) end
+    v1.GetAuctionAgeByItemLink = function(_, link) return age(link) end
+    v1.GetVendorPriceByItemID = function(_, id) return vendor(id) end
+    v1.GetVendorPriceByItemLink = function(_, link) return vendor(link) end
+    v1.IsAuctionDataExactByItemID = function(_, id) return price(id) ~= nil end
+    v1.IsAuctionDataExactByItemLink = function(_, link) return price(link) ~= nil end
+    v1.GetDisenchantPriceByItemID = function() return nil end
+    v1.GetDisenchantPriceByItemLink = function() return nil end
+    v1.RegisterForDBUpdate = function(_, cb)
+        if type(cb) == "function" and API.RegisterForUpdates then API.RegisterForUpdates(cb) end
+    end
+    v1.MultiSearch, v1.MultiSearchExact, v1.MultiSearchAdvanced = search, search, search
+    return v1
+end
 
 -- With "market value", the stand-in's current price follows it too, so the
 -- price and the history agree.
@@ -271,15 +353,26 @@ local function WrapPrices(v1)
     end
 end
 
+-- Give other addons an Auctionator with a Database and EventBus.
+-- force: at login every addon has loaded, so no Auctionator by now means
+-- none is coming, whatever its enable state says.
 local attached = false
-local function Attach()
-    if attached then return true end
-    if not (MR and MR.AuctionatorStandIn and Auctionator == MR.AuctionatorStandIn) then return false end
+local function Attach(force)
+    if attached and Auctionator and Auctionator.Database == Database then return true end
+    if not (MR and MR.API) then return false end
+    if Auctionator == nil then
+        if AuctionatorLoaded() then return false end
+        if AuctionatorEnabled() and not force then return false end -- it loads after us
+        ownStandIn = { API = { v1 = BuildV1() } }
+        Auctionator = ownStandIn
+    elseif Mode() == "real" then
+        return false
+    end
     local A = Auctionator
     A.Database = A.Database or Database
     A.EventBus = A.EventBus or EventBus
     A.FullScan = A.FullScan or { Events = { ScanComplete = SCAN_COMPLETE } }
-    WrapPrices(A.API and A.API.v1)
+    if A ~= ownStandIn then WrapPrices(A.API and A.API.v1) end
     attached = true
     return true
 end
@@ -427,7 +520,7 @@ function ns.StatusText()
         if ns.lastFeed > 0 then s = s .. string.format(" Last %d written at %s.", ns.lastFeedCount or 0, date("%H:%M", ns.lastFeed)) end
         return s
     end
-    return "|cffff5050No Auctionator for other addons:|r turn on \"Prices for other addons\" in Advanced Market Tool's settings, then /reload."
+    return "|cffff5050No Auctionator for other addons yet.|r /amtbridge sync tries again, /amtbridge debug shows why."
 end
 
 if MR and MR.RegisterCallback then
@@ -482,7 +575,8 @@ events:SetScript("OnEvent", function(_, event, arg1)
         if ns.CreateOptions then ns.CreateOptions() end
         events:UnregisterEvent("ADDON_LOADED")
     elseif event == "PLAYER_LOGIN" then
-        Attach()
+        Attach(true)
+        if MR and Mode() == "none" then Print(ns.StatusText()) end
         if Ready() then ns.Sync() end
         -- Auctionator sets up its database late, and AMT may still wait for the realm name
         C_Timer.After(5, Schedule)
@@ -497,11 +591,24 @@ SlashCmdList.AMTBRIDGE = function(msg)
     if msg == "options" or msg == "config" then
         OpenOptions()
     elseif msg == "sync" then
+        Attach(true)
         ns.Sync()
         Print("Synced. " .. ns.StatusText())
+    elseif msg == "debug" then
+        local function yn(v) return v and "|cff60e060yes|r" or "|cffff5050no|r" end
+        local A = Auctionator
+        Print("mode: " .. Mode()
+            .. " · Auctionator loaded: " .. yn(AuctionatorLoaded())
+            .. " · turned on: " .. yn(AuctionatorEnabled()))
+        Print("Auctionator table: " .. yn(A ~= nil)
+            .. " · AMT's stand-in: " .. yn(A ~= nil and MR and A == MR.AuctionatorStandIn)
+            .. " · ours: " .. yn(A ~= nil and A == ownStandIn)
+            .. " · Database: " .. yn(A and A.Database) .. " (bridge's: " .. yn(A and A.Database == Database) .. ")"
+            .. " · EventBus: " .. yn(A and A.EventBus))
+        Print("AMT market ready: " .. yn(Ready()) .. " · items bridged: " .. entryCount)
     else
         Print(ns.StatusText())
-        Print("/amtbridge options · /amtbridge sync")
+        Print("/amtbridge options · /amtbridge sync · /amtbridge debug")
     end
 end
 
