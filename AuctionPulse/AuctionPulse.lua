@@ -98,6 +98,16 @@ local function PctText(unit, value)
     return color .. pct .. "%|r"
 end
 
+-- How many auctions of the item are on the auction house (yours included),
+-- from AMT's last full scan or a price another player shared.
+local function AuctionsText(st)
+    local num = st and st.num
+    if not num then return GREY .. "--|r" end
+    if num >= 10000 then return TAN .. math.floor(num / 1000) .. "k|r" end
+    if num >= 1000 then return TAN .. string.format("%.1fk", num / 1000) .. "|r" end
+    return TAN .. num .. "|r"
+end
+
 -- What a sale brings: the auction house's total once it listed the sale; for
 -- a sale only heard in chat, its price each (from your auction) times the
 -- amount, the amount being one when not known yet. Second value: estimated.
@@ -258,11 +268,11 @@ local FONT = {
     zone = MakeFont("AuctionPulseFontZone", "GameFontNormalSmall"),
 }
 
-local WIDTH, HEADER_H, FOOT_LINE = 300, 24, 13
+local WIDTH, HEADER_H, FOOT_LINE = 330, 24, 13
 local ROW_H = { section = 18, cols = 13, item = 16, note = 15 }
 local INDENT = 18 -- an item's name starts after its icon
 -- The table's columns, right to left: width each
-local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 } }
+local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 }, { "AH", 26 } }
 local COL_GAP = 4
 
 -- Dark in the middle, fading out to both sides.
@@ -588,7 +598,7 @@ local function BuildSpecs(groups, waiting, inBox)
         local heads = {}
         for i, col in ipairs(COLS) do heads[i] = GREY .. col[1] .. "|r" end
         specs[1] = { kind = "cols", left = GREY .. "Item|r", cells = heads,
-            tip = "Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
+            tip = "AH: auctions of the item on the auction house, yours included. Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
     end
     local max = db.maxRows or 12
     local byState = {}
@@ -628,6 +638,7 @@ local function BuildSpecs(groups, waiting, inBox)
                             StatusCell(g),
                             g.state ~= "ended" and (PctText(g.mine, g.value) or (GREY .. "--|r")) or "",
                             Short(g.mine),
+                            g.state ~= "ended" and AuctionsText(g.stats) or "",
                         } }
                     end
                 end
