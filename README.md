@@ -83,7 +83,7 @@ percent of market value, the price that undercut you or "lowest", time left, and
 and in your mailbox, plus sold today and the total in the mail. Runs on Advanced Market
 Tool's prices – your scans plus the ones other players share on its hidden channel – so it stays current
 away from the auction house. Click an item to open it in Advanced Market Tool.<br>
-<sub>Setup: <code>/apulse</code> (show/hide) or Settings → Auction Pulse · <code>/apulse lock|reset|options</code> · click the header to fold, right-click for settings · needs AdvancedMarketTool</sub>
+<sub>Setup: <code>/apulse</code> (show/hide) or Settings → Auction Pulse · <code>/apulse lock|reset|options</code> · click the header to fold, right-click for settings · needs AdvancedMarketTool or AMT Core</sub>
 </td>
 </tr>
 <tr>
@@ -95,7 +95,22 @@ Auctionator) still gets prices <i>and</i> price history. With Auctionator turned
 answers for it and the bridge adds Auctionator's price database (worked out from AMT's history) and its
 "scan complete" event. With Auctionator on, AMT's prices and missing history days are written into
 Auctionator's database. Pick lowest buyout (like Auctionator) or AMT's market value as the price.<br>
-<sub>Setup: <code>/amtbridge</code> (status) or Settings → AMT Bridge · <code>/amtbridge sync|debug|options</code> · needs AdvancedMarketTool</sub>
+<sub>Setup: <code>/amtbridge</code> (status) or Settings → AMT Bridge · <code>/amtbridge sync|debug|options</code> · needs AdvancedMarketTool or AMT Core</sub>
+</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/icons/AMTCore.png" width="64" alt=""></td>
+<td>
+<b>AMT Core</b> · <code>AMTCore</code><br>
+Advanced Market Tool without its window: its price database, full scans, sales records and hidden
+price-sharing network run in the background, so you can use another auction UI (Auctionator, Blizzard's)
+and still get, and share, everyone's prices. Answers for Auctionator and for TradeSkillMaster (<code>TSM_API</code>:
+DBMarket, DBMinBuyout, DBRecent, DBHistorical, region averages, VendorSell, custom prices like
+<code>first(DBMinBuyout, DBMarket)</code>) while those are off. Reads the full scans and item searches your auction UI
+makes, and runs its own full scan only once you've been idle at the AH for a bit. The engine is AMT's own code,
+copied by <code>sync.ps1</code> (run it after AMT updates). With AMT itself turned on, AMT Core stays asleep and
+copies AMT's data at logout, so you can switch over without losing anything.<br>
+<sub>Setup: <code>/amt</code> or Settings → AMT Core · <code>/amt scan|stop|bags|status|share|sales|buys</code> · turn AdvancedMarketTool off to use it</sub>
 </td>
 </tr>
 </table>

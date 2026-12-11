@@ -1,0 +1,27 @@
+## Interface: 16001
+## Title: AMT Core
+## Notes: Advanced Market Tool's engine without its window: prices from your scans and from other players on its hidden sharing network, in the background, for addons that read Auctionator or TSM prices. Also reads the scans and searches your auction UI makes. /amt
+## Author: lad1337 (engine: Advanced Market Tool by Valderis)
+## Version: 1.0
+## IconTexture: Interface\AddOns\AMTCore\img\icon
+## SavedVariables: AMTCoreDB
+## OptionalDeps: AdvancedMarketTool
+## AddonCompartmentFunc: AMTCore_OnAddonCompartmentClick
+
+Boot.lua
+engine\Core.lua
+engine\Database.lua
+engine\Bags.lua
+engine\Scanner.lua
+engine\Trade.lua
+engine\Sales.lua
+engine\Undercut.lua
+engine\Ledger.lua
+engine\Share.lua
+engine\Network.lua
+engine\Guard.lua
+engine\Compat.lua
+engine\Buys.lua
+Headless.lua
+TSM.lua
+Options.lua
