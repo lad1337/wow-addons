@@ -98,10 +98,10 @@ local function PctText(unit, value)
     return color .. pct .. "%|r"
 end
 
--- How many auctions of the item are on the auction house (yours included),
+-- How many of the item are for sale on the auction house (yours included),
 -- from AMT's last full scan or a price another player shared.
-local function AuctionsText(st)
-    local num = st and st.num
+local function ForSaleText(st)
+    local num = st and st.qty
     if not num then return GREY .. "--|r" end
     if num >= 10000 then return TAN .. math.floor(num / 1000) .. "k|r" end
     if num >= 1000 then return TAN .. string.format("%.1fk", num / 1000) .. "|r" end
@@ -598,7 +598,7 @@ local function BuildSpecs(groups, waiting, inBox)
         local heads = {}
         for i, col in ipairs(COLS) do heads[i] = GREY .. col[1] .. "|r" end
         specs[1] = { kind = "cols", left = GREY .. "Item|r", cells = heads,
-            tip = "AH: auctions of the item on the auction house, yours included. Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
+            tip = "AH: how many of the item are for sale on the auction house, yours included. Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
     end
     local max = db.maxRows or 12
     local byState = {}
@@ -638,7 +638,7 @@ local function BuildSpecs(groups, waiting, inBox)
                             StatusCell(g),
                             g.state ~= "ended" and (PctText(g.mine, g.value) or (GREY .. "--|r")) or "",
                             Short(g.mine),
-                            g.state ~= "ended" and AuctionsText(g.stats) or "",
+                            g.state ~= "ended" and ForSaleText(g.stats) or "",
                         } }
                     end
                 end
