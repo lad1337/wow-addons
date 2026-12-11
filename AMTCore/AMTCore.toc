@@ -22,6 +22,10 @@ engine\Network.lua
 engine\Guard.lua
 engine\Compat.lua
 engine\Buys.lua
+ui\Widgets.lua
+ui\NetworkMap.lua
+ui\NetworkMapFx.lua
 Headless.lua
 TSM.lua
+NetStats.lua
 Options.lua

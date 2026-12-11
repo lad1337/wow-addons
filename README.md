@@ -109,8 +109,10 @@ DBMarket, DBMinBuyout, DBRecent, DBHistorical, region averages, VendorSell, cust
 <code>first(DBMinBuyout, DBMarket)</code>) while those are off. Reads the full scans and item searches your auction UI
 makes, and runs its own full scan only once you've been idle at the AH for a bit. The engine is AMT's own code,
 copied by <code>sync.ps1</code> (run it after AMT updates). With AMT itself turned on, AMT Core stays asleep and
-copies AMT's data at logout, so you can switch over without losing anything.<br>
-<sub>Setup: <code>/amt</code> or Settings → AMT Core · <code>/amt scan|stop|bags|status|share|sales|buys</code> · turn AdvancedMarketTool off to use it</sub>
+copies AMT's data at logout, so you can switch over without losing anything. Keeps AMT's network map (<code>/amt map</code>), with a
+column of numbers beside it: players and their versions, channel health, how fresh your prices are and how many came
+from others, this session's traffic, and who you got the most prices from.<br>
+<sub>Setup: <code>/amt</code> or Settings → AMT Core · <code>/amt map|scan|stop|bags|status|share|sales|buys</code> · turn AdvancedMarketTool off to use it</sub>
 </td>
 </tr>
 </table>

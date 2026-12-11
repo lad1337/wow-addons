@@ -171,7 +171,13 @@ local function CreatePanel()
     bagBtn:SetScript("OnClick", function() MR.Bags:UpdatePrices() end)
     AddTooltip(bagBtn, "At the auction house: searches your bag items. Elsewhere: asks other players for newer prices.")
     controls[#controls + 1] = bagBtn
-    Label(x + 310, y - 5, "/amt scan · bags · status · share · sales", "GameFontDisableSmall")
+    local mapBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    mapBtn:SetSize(120, 22)
+    mapBtn:SetPoint("LEFT", bagBtn, "RIGHT", 8, 0)
+    mapBtn:SetText("Network map")
+    mapBtn:SetScript("OnClick", function() H:ToggleMap() end)
+    AddTooltip(mapBtn, "Advanced Market Tool's network map: who is sharing what right now, plus a column of numbers.")
+    Label(x, y - 30, "/amt map · scan · bags · status · share · sales", "GameFontDisableSmall")
 
     local elapsed = 0
     panel:SetScript("OnUpdate", function(_, dt)

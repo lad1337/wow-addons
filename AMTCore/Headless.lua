@@ -17,6 +17,13 @@ function H:OpenOptions()
     end
 end
 
+-- AMT's network map (ui\NetworkMap.lua); when AMT itself runs, its own.
+function H:ToggleMap()
+    local e = _G.AdvancedMarketTool
+    local map = (MR.standDown and type(e) == "table" and e.NetMap) or (not MR.standDown and MR.NetMap)
+    if map and map.Toggle then pcall(map.Toggle, map) end
+end
+
 local function say(msg) DEFAULT_CHAT_FRAME:AddMessage("|cff3987e5AMT Core|r: " .. tostring(msg)) end
 H.Say = say
 
@@ -40,7 +47,9 @@ if MR.standDown then
     end)
 
     SLASH_AMTCORE1 = "/amtcore"
-    SlashCmdList.AMTCORE = function() H:OpenOptions() end
+    SlashCmdList.AMTCORE = function(msg)
+        if (msg or ""):lower():match("map") then H:ToggleMap() else H:OpenOptions() end
+    end
     return
 end
 
@@ -201,7 +210,8 @@ local function help()
     say("/amt stop - stop the current scan")
     say("/amt bags - newer prices for your bag items (at the AH: searches them; elsewhere: asks other players)")
     say("/amt status - what the scanner sees")
-    say("/amt share - price sharing network status")
+    say("/amt map - the network map, with numbers")
+    say("/amt share - price sharing network status in chat")
     say("/amt sales - sold auctions on their way to your mailbox")
     say("/amt buys - purchases collected from other players")
     say("/amt version, /amt debug")
@@ -219,7 +229,9 @@ local function slash(msg)
         MR.Bags:UpdatePrices()
     elseif msg == "status" then
         Scanner:Report()
-    elseif msg == "share" or msg == "net" or msg == "network" then
+    elseif msg == "map" or msg == "net" or msg == "network" then
+        H:ToggleMap()
+    elseif msg == "share" then
         Share:Report()
     elseif msg == "sales" then
         MR.Sales:CheckChat()
