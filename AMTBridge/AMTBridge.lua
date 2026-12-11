@@ -511,7 +511,7 @@ end
 
 function ns.StatusText()
     local mode = Mode()
-    if not MR then return "|cffff5050Advanced Market Tool isn't loaded.|r" end
+    if not MR then return "|cffff5050Advanced Market Tool (or AMT Core) isn't loaded.|r" end
     if mode == "standin" then
         return string.format("|cff60e060Auctionator is off:|r other addons read Advanced Market Tool's prices as Auctionator's (%d items).", entryCount)
     elseif mode == "real" then
@@ -581,7 +581,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
         -- Auctionator sets up its database late, and AMT may still wait for the realm name
         C_Timer.After(5, Schedule)
         C_Timer.After(20, Schedule)
-        if not MR then Print("Advanced Market Tool isn't loaded, nothing to bridge.") end
+        if not MR then Print("Advanced Market Tool (or AMT Core) isn't loaded, nothing to bridge.") end
     end
 end)
 

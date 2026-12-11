@@ -922,7 +922,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
         -- 1.0 saved the widget by any corner: start from the default place once.
         if db.point and db.point[1] ~= "TOPLEFT" then db.point = nil end
         if not MR then
-            Print("needs Advanced Market Tool.")
+            Print("needs Advanced Market Tool or AMT Core.")
             return
         end
         CreateWidget()
