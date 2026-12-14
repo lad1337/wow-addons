@@ -32,7 +32,7 @@ local function CreatePanel()
     end
 
     Label(x, -16, "WhoTip Forever", "GameFontNormalLarge")
-    Label(x, -40, "Shift-click a player name in chat to see their /who result in a tooltip.",
+    Label(x, -40, "Shift-click a player name in chat to see their /who result in a window, with Whisper and Invite.",
         "GameFontHighlightSmall")
 
     local y = -70
@@ -48,29 +48,8 @@ local function CreatePanel()
         y = y - 26
     end
 
-    y = y - 24
-    local name = "WhoTipForever_Duration"
-    local s = CreateFrame("Slider", name, panel, "OptionsSliderTemplate")
-    s:SetPoint("TOPLEFT", x + 4, y)
-    s:SetWidth(200)
-    s:SetMinMaxValues(2, 30)
-    s:SetValueStep(1)
-    s:SetObeyStepOnDrag(true)
-    _G[name .. "Low"]:SetText("2s")
-    _G[name .. "High"]:SetText("30s")
-    local text = _G[name .. "Text"]
-    s:SetScript("OnValueChanged", function(_, v)
-        v = math.floor(v + 0.5)
-        text:SetText("Tooltip shows for: " .. v .. "s")
-        if ns.Get("duration") ~= v then ns.Set("duration", v) end
-    end)
-    refreshers[#refreshers + 1] = function()
-        s:SetValue(ns.Get("duration"))
-        text:SetText("Tooltip shows for: " .. ns.Get("duration") .. "s")
-    end
-
-    y = y - 50
-    Label(x, y, "Tip: /whotip toggles the anchor, /whotip <name> looks a player up.",
+    y = y - 16
+    Label(x, y, "Tip: /whotip toggles where it opens, /whotip <name> looks a player up.",
         "GameFontHighlightSmall")
 
     panel:SetScript("OnShow", function()

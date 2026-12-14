@@ -120,10 +120,11 @@ from others, this session's traffic, and who you got the most prices from.<br>
 <td>
 <b>WhoTip Forever</b> · <code>WhoTipForever</code><br>
 Shift-click a player name in chat (any tab) and their /who result – level, race, class, guild and zone – shows in a
-tooltip at the cursor or in the default tooltip corner. Can keep the /who lines out of chat. Names with spaces are
+window like the one an item link opens: it stays until you close it (X or Escape), can be dragged, and has
+<i>Whisper</i> and <i>Invite</i> buttons. Opens at the cursor or in the default tooltip corner. Can keep the /who lines out of chat. Names with spaces are
 looked up with the quoted name, and Blizzard's Who list stays shut. Idea from
 <a href="https://www.curseforge.com/wow/addons/whotip">WhoTip</a> (Retail).<br>
-<sub>Setup: <code>/whotip options</code> or Settings → WhoTip · <code>/whotip</code> toggles the anchor · <code>/whotip &lt;name&gt;</code> looks someone up</sub>
+<sub>Setup: <code>/whotip options</code> or Settings → WhoTip · <code>/whotip</code> toggles where it opens · <code>/whotip &lt;name&gt;</code> looks someone up</sub>
 </td>
 </tr>
 </table>

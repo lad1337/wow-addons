@@ -1,5 +1,5 @@
 -- WhoTip Forever: shift-click a player name in chat and their /who result
--- (level, race, class, guild, zone) shows in a tooltip, wherever the chat tab
+-- (level, race, class, guild, zone) shows in a window, wherever the chat tab
 -- is, instead of only as a line in the system chat. Idea from WhoTip (Retail).
 --
 -- How a lookup runs:
@@ -13,14 +13,14 @@
 --     is out, Blizzard's Who list (LFGWhoListFrame) loses that event so it
 --     does not pop open (same trick as LFGForever's core/wholookup.lua).
 --
--- /whotip            toggle the tooltip anchor (cursor / default corner)
+-- /whotip            toggle where the window opens (cursor / default corner)
 -- /whotip <name>     look a player up
 -- /whotip options    open the settings page (Options.lua)
 
 local ADDON_NAME, ns = ...
 
 local db
-local DEFAULTS = { cursor = true, hideChat = false, duration = 8 }
+local DEFAULTS = { cursor = true, hideChat = false }
 local ANSWER_SECONDS = 5
 local WHO_EVENT = "WHO_LIST_UPDATE"
 
@@ -116,13 +116,60 @@ end
 ------------------------------------------------------------------------
 -- The tooltip
 ------------------------------------------------------------------------
+-- A persistent window like the one an item link opens (ItemRefTooltip): it
+-- stays until closed (X or Escape), can be dragged, and has Whisper / Invite.
 local tip = CreateFrame("GameTooltip", "WhoTipForeverTooltip", UIParent, "GameTooltipTemplate")
 tip:SetClampedToScreen(true)
 tip:SetFrameStrata("TOOLTIP")
-local hideTimer
+tip:SetMovable(true)
+tip:EnableMouse(true)
+tip:RegisterForDrag("LeftButton")
+tip:SetScript("OnDragStart", function(self) self:StartMoving() end)
+tip:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+tinsert(UISpecialFrames, "WhoTipForeverTooltip") -- Escape closes it
+
+local BUTTON_ROW = 30 -- room under the text for the buttons
+local close = CreateFrame("Button", nil, tip, "UIPanelCloseButton")
+close:SetSize(26, 26)
+close:SetPoint("TOPRIGHT", 1, 0)
+close:SetScript("OnClick", function() tip:Hide() end)
+
+local function TipButton(text, point, x)
+    local b = CreateFrame("Button", nil, tip, "UIPanelButtonTemplate")
+    b:SetSize(78, 22)
+    b:SetPoint(point, x, 9)
+    b:SetText(text)
+    return b
+end
+local whisperButton = TipButton(WHISPER or "Whisper", "BOTTOMLEFT", 10)
+local inviteButton = TipButton(INVITE or "Invite", "BOTTOMRIGHT", -10)
+
+local shownName -- full name of the player in the window, for the buttons
+whisperButton:SetScript("OnClick", function()
+    if not shownName then return end
+    if ChatFrameUtil and ChatFrameUtil.SendTell then
+        ChatFrameUtil.SendTell(shownName)
+    elseif ChatFrame_SendTell then
+        ChatFrame_SendTell(shownName)
+    end
+end)
+inviteButton:SetScript("OnClick", function()
+    if not shownName then return end
+    if C_PartyInfo and C_PartyInfo.InviteUnit then
+        C_PartyInfo.InviteUnit(shownName)
+    elseif InviteUnit then
+        InviteUnit(shownName)
+    end
+end)
+
 local anchorX, anchorY
 
 local function PlaceTip()
+    if tip:IsShown() then
+        -- already open: stays where it is (maybe dragged), like the item window
+        tip:SetOwner(UIParent, "ANCHOR_PRESERVE")
+        return
+    end
     tip:SetOwner(UIParent, "ANCHOR_NONE")
     tip:ClearAllPoints()
     if db.cursor and anchorX then
@@ -134,12 +181,18 @@ local function PlaceTip()
     end
 end
 
-local function ShowTip(fill)
-    if hideTimer then hideTimer:Cancel() end
+-- playerName: show the Whisper / Invite buttons for this player
+local function ShowTip(fill, playerName)
     PlaceTip()
+    tip:ClearLines()
+    shownName = playerName
+    -- right padding for the close button, bottom padding for the buttons
+    pcall(tip.SetPadding, tip, 18, playerName and BUTTON_ROW or 0)
+    pcall(tip.SetMinimumWidth, tip, playerName and 176 or 0)
     fill(tip)
     tip:Show()
-    hideTimer = C_Timer.NewTimer(db.duration, function() tip:Hide() end)
+    whisperButton:SetShown(playerName ~= nil)
+    inviteButton:SetShown(playerName ~= nil)
 end
 
 local function ShowLooking(name)
@@ -177,7 +230,7 @@ local function ShowResult(info)
         if info.area and info.area ~= "" then
             t:AddLine(info.area, 0.75, 0.75, 0.75)
         end
-    end)
+    end, info.fullName)
 end
 
 ------------------------------------------------------------------------
@@ -340,10 +393,10 @@ end
 -- Settings, slash command
 ------------------------------------------------------------------------
 ns.OPTIONS = {
-    { key = "cursor", label = "Show the tooltip at the mouse cursor",
-      tip = "Off: the tooltip sits where game tooltips normally do (bottom right)." },
+    { key = "cursor", label = "Open the window at the mouse cursor",
+      tip = "Off: it opens where game tooltips normally do (bottom right). Drag it anywhere; it stays there while open." },
     { key = "hideChat", label = "Hide the /who answer from chat",
-      tip = "The /who lines of a shift-click lookup don't show in chat; the tooltip has it all." },
+      tip = "The /who lines of a shift-click lookup don't show in chat; the window has it all." },
 }
 
 function ns.Get(key) return db[key] end
@@ -359,7 +412,7 @@ SlashCmdList.WHOTIPFOREVER = function(msg)
     local lower = msg:lower()
     if lower == "" or lower == "anchor" then
         db.cursor = not db.cursor
-        Print("tooltip anchor: " .. (db.cursor and "cursor" or "default (bottom right)"))
+        Print("window opens at: " .. (db.cursor and "cursor" or "default (bottom right)"))
     elseif lower == "options" or lower == "config" then
         ns.OpenSettings()
     elseif lower == "help" then
