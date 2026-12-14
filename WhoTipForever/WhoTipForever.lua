@@ -13,14 +13,18 @@
 --     is out, Blizzard's Who list (LFGWhoListFrame) loses that event so it
 --     does not pop open (same trick as LFGForever's core/wholookup.lua).
 --
--- /whotip            toggle where the window opens (cursor / default corner)
+-- /whotip            toggle where the window opens (cursor / where it was last)
+-- /whotip click      cycle what a plain click on a name does
+-- /whotip reset      forget the window position
 -- /whotip <name>     look a player up
 -- /whotip options    open the settings page (Options.lua)
 
 local ADDON_NAME, ns = ...
 
 local db
-local DEFAULTS = { click = true, cursor = true, hideChat = false }
+-- clickMode, for a plain click on a name: "window" (window only), "both"
+-- (window and the game's whisper), "whisper" (whisper only; shift-click opens it)
+local DEFAULTS = { clickMode = "window", atCursor = false, hideChat = false }
 local ANSWER_SECONDS = 5
 local WHO_EVENT = "WHO_LIST_UPDATE"
 
@@ -124,9 +128,20 @@ tip:SetFrameStrata("TOOLTIP")
 tip:SetMovable(true)
 tip:EnableMouse(true)
 tip:RegisterForDrag("LeftButton")
-tip:SetScript("OnDragStart", function(self) self:StartMoving() end)
-tip:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
 tinsert(UISpecialFrames, "WhoTipForeverTooltip") -- Escape closes it
+
+-- Where the window was last: its top-left corner, kept in WhoTipForeverDB.pos
+local function SavePosition()
+    if not db then return end
+    local left, top = tip:GetLeft(), tip:GetTop()
+    if left and top then db.pos = { left = left, top = top } end
+end
+tip:SetScript("OnDragStart", function(self) self:StartMoving() end)
+tip:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    SavePosition()
+end)
+tip:HookScript("OnHide", SavePosition) -- HookScript: the template has its own OnHide
 
 local BUTTON_ROW = 30 -- room under the text for the buttons
 local close = CreateFrame("Button", nil, tip, "UIPanelCloseButton")
@@ -152,6 +167,16 @@ whisperButton:SetScript("OnClick", function()
     elseif ChatFrame_SendTell then
         ChatFrame_SendTell(shownName)
     end
+    -- a name with a space can end up cut at the space ("/w First Last"
+    -- parses as a whisper to "First"): set the whole name as the target
+    local eb = ns.ActiveEditBox and ns.ActiveEditBox()
+    local target = eb and ns.TellTarget(eb)
+    if eb and shownName:find(" ") and target ~= shownName and eb.SetAttribute then
+        eb:SetAttribute("chatType", "WHISPER")
+        eb:SetAttribute("tellTarget", shownName)
+        eb:SetText("")
+        if ChatEdit_UpdateHeader then pcall(ChatEdit_UpdateHeader, eb) end
+    end
 end)
 inviteButton:SetScript("OnClick", function()
     if not shownName then return end
@@ -172,8 +197,10 @@ local function PlaceTip()
     end
     tip:SetOwner(UIParent, "ANCHOR_NONE")
     tip:ClearAllPoints()
-    if db.cursor and anchorX then
+    if db.atCursor and anchorX then
         tip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", anchorX + 14, anchorY + 10)
+    elseif db.pos then
+        tip:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", db.pos.left, db.pos.top)
     elseif GameTooltip_SetDefaultAnchor then
         GameTooltip_SetDefaultAnchor(tip, UIParent)
     else
@@ -353,20 +380,29 @@ end
 -- Catching the click on a name
 ------------------------------------------------------------------------
 -- A plain click: the game has already opened a whisper to the player (we only
--- hook after it). That empty whisper box is closed again and the window opens
--- instead; its Whisper button does the same thing. A shift-click is the game's
--- /who, shown in the window too.
+-- hook after it). Depending on clickMode the window opens too ("both"), or
+-- instead ("window": that whisper box is closed again; the window's Whisper
+-- button does the same), or not at all ("whisper"). A shift-click is the
+-- game's /who, shown in the window too.
 hooksecurefunc(C_FriendList, "SendWho", function()
     if not ownSending then gameWhoTime = GetTime() end
 end)
 
-local function ActiveEditBox()
+-- The chat box being typed in, or nil
+function ns.ActiveEditBox()
     if ChatFrameUtil and ChatFrameUtil.GetActiveWindow then
         local ok, eb = pcall(ChatFrameUtil.GetActiveWindow)
         if ok and eb then return eb end
     end
-    return ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    local eb = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    if eb then return eb end
+    for i = 1, NUM_CHAT_WINDOWS or 10 do
+        eb = _G["ChatFrame" .. i .. "EditBox"]
+        if eb and eb:HasFocus() then return eb end
+    end
+    return nil
 end
+local ActiveEditBox = ns.ActiveEditBox
 
 local function TellTarget(eb)
     if eb.GetTellTarget then
@@ -375,13 +411,31 @@ local function TellTarget(eb)
     end
     return eb.GetAttribute and eb:GetAttribute("tellTarget")
 end
+ns.TellTarget = TellTarget
 
--- Close the empty whisper box the plain click opened for this player
-local function CloseWhisperTo(key)
-    local eb = ActiveEditBox()
-    if not eb or (eb:GetText() or "") ~= "" then return end
+local function Trim(s)
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Is this chat box a fresh whisper to the player (key = lower-case name)?
+-- A name with a space ("Firstname Surname") can come out of the game's
+-- "/w Name" parsing as target "Firstname" with "Surname" left in the text.
+local function FreshWhisperTo(eb, key)
+    local text = Trim((eb:GetText() or ""):lower())
+    local rest = text:match("^/[%a]+%s*(.*)$")
+    if rest then -- "/w Name " not parsed yet
+        return rest == "" or key:find(rest, 1, true) == 1
+    end
+    local chatType = eb.GetAttribute and eb:GetAttribute("chatType")
+    if chatType and chatType ~= "WHISPER" then return false end
     local target = TellTarget(eb)
-    if not target or Key(target) ~= key then return end
+    if type(target) ~= "string" or target == "" then return false end
+    if key:find(Key(target) or "", 1, true) ~= 1 then return false end
+    return text == "" or key:find(text, 1, true) ~= nil
+end
+
+local function CloseWhisperBox(eb)
+    eb:SetText("")
     local escape = eb:GetScript("OnEscapePressed")
     if escape then
         pcall(escape, eb)
@@ -390,16 +444,27 @@ local function CloseWhisperTo(key)
     end
 end
 
+-- Close the whisper box the plain click opened for this player: now, and a
+-- frame later in case the game opens it after us.
+local function CloseWhisperTo(key)
+    local function try()
+        local eb = ActiveEditBox()
+        if eb and FreshWhisperTo(eb, key) then CloseWhisperBox(eb) end
+    end
+    try()
+    C_Timer.After(0, try)
+end
+
 local function OnLinkClick(link, button)
-    if type(link) ~= "string" or button == "RightButton" then return end
+    if type(link) ~= "string" or button == "RightButton" or not db then return end
     local name = link:match("^player:([^:]+)") or link:match("^playerGM:([^:]+)")
     if not name then return end
     local gameSent
     if IsShiftKeyDown() and not IsControlKeyDown() and not IsAltKeyDown() then
         if ActiveEditBox() then return end -- shift-click put the name into the chat box
         gameSent = gameWhoTime == GetTime()
-    elseif not IsModifierKeyDown() and db and db.click then
-        CloseWhisperTo(Key(name))
+    elseif not IsModifierKeyDown() and db.clickMode ~= "whisper" then
+        if db.clickMode == "window" then CloseWhisperTo(Key(name)) end
         gameSent = false
     else
         return
@@ -434,11 +499,16 @@ end
 ------------------------------------------------------------------------
 -- Settings, slash command
 ------------------------------------------------------------------------
+ns.CLICK_MODES = {
+    { value = "window", label = "Open the window (no whisper)",
+      tip = "The window's Whisper button starts the whisper when you want one." },
+    { value = "both", label = "Open the window and start a whisper" },
+    { value = "whisper", label = "Only start a whisper (shift-click opens the window)" },
+}
+
 ns.OPTIONS = {
-    { key = "click", label = "A plain click on a name opens the window",
-      tip = "Instead of starting a whisper (the window has a Whisper button). Off: only shift-click opens it." },
-    { key = "cursor", label = "Open the window at the mouse cursor",
-      tip = "Off: it opens where game tooltips normally do (bottom right). Drag it anywhere; it stays there while open." },
+    { key = "atCursor", label = "Open the window at the mouse cursor",
+      tip = "Off: it opens where it was last (drag it where you want it)." },
     { key = "hideChat", label = "Hide the /who answer from chat",
       tip = "The /who lines of a lookup don't show in chat; the window has it all." },
 }
@@ -455,12 +525,23 @@ SlashCmdList.WHOTIPFOREVER = function(msg)
     msg = (msg or ""):match("^%s*(.-)%s*$")
     local lower = msg:lower()
     if lower == "" or lower == "anchor" then
-        db.cursor = not db.cursor
-        Print("window opens at: " .. (db.cursor and "cursor" or "default (bottom right)"))
+        db.atCursor = not db.atCursor
+        Print("window opens at: " .. (db.atCursor and "the cursor" or "where it was last"))
+    elseif lower == "click" then
+        local order = { window = "both", both = "whisper", whisper = "window" }
+        db.clickMode = order[db.clickMode] or "window"
+        for _, m in ipairs(ns.CLICK_MODES) do
+            if m.value == db.clickMode then Print("click on a name: " .. m.label:lower()) end
+        end
+    elseif lower == "reset" then
+        db.pos = nil
+        tip:Hide()
+        db.pos = nil -- OnHide saved it again
+        Print("window position reset.")
     elseif lower == "options" or lower == "config" then
         ns.OpenSettings()
     elseif lower == "help" then
-        Print("shift-click a name in chat. /whotip (toggle anchor), /whotip <name>, /whotip options")
+        Print("click a name in chat. /whotip (toggle cursor/last position), /whotip click, /whotip reset, /whotip <name>, /whotip options")
     else
         local x, y = GetCursorPosition()
         local scale = UIParent:GetEffectiveScale()
@@ -485,6 +566,9 @@ events:SetScript("OnEvent", function(self, event, arg1)
         if arg1 ~= ADDON_NAME then return end
         WhoTipForeverDB = WhoTipForeverDB or {}
         db = WhoTipForeverDB
+        -- settings of earlier versions
+        if db.click == false and db.clickMode == nil then db.clickMode = "whisper" end
+        db.click, db.cursor, db.duration = nil, nil, nil
         for k, v in pairs(DEFAULTS) do
             if db[k] == nil then db[k] = v end
         end

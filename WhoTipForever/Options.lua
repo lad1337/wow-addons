@@ -36,6 +36,30 @@ local function CreatePanel()
         "GameFontHighlightSmall")
 
     local y = -70
+    Label(x, y, "A click on a player name in chat:", "GameFontNormal")
+    y = y - 20
+    local radios = {}
+    for i, mode in ipairs(ns.CLICK_MODES) do
+        local rb = CreateFrame("CheckButton", "WhoTipForever_Click" .. i, panel, "UIRadioButtonTemplate")
+        rb:SetPoint("TOPLEFT", x + 8, y)
+        local label = _G[rb:GetName() .. "Text"] or rb.text
+        if not label then
+            label = rb:CreateFontString(nil, "ARTWORK")
+            label:SetPoint("LEFT", rb, "RIGHT", 4, 0)
+        end
+        label:SetFontObject("GameFontHighlight")
+        label:SetText(mode.label)
+        rb:SetScript("OnClick", function()
+            ns.Set("clickMode", mode.value)
+            for _, other in ipairs(radios) do other:SetChecked(other == rb) end
+        end)
+        AddTooltip(rb, mode.tip)
+        radios[i] = rb
+        refreshers[#refreshers + 1] = function() rb:SetChecked(ns.Get("clickMode") == mode.value) end
+        y = y - 22
+    end
+    y = y - 12
+
     for i, opt in ipairs(ns.OPTIONS) do
         local cb = CreateFrame("CheckButton", "WhoTipForever_CB" .. i, panel, "InterfaceOptionsCheckButtonTemplate")
         cb:SetPoint("TOPLEFT", x, y)
@@ -48,8 +72,16 @@ local function CreatePanel()
         y = y - 26
     end
 
-    y = y - 16
-    Label(x, y, "Tip: /whotip toggles where it opens, /whotip <name> looks a player up.",
+    y = y - 12
+    local reset = CreateFrame("Button", "WhoTipForever_ResetPos", panel, "UIPanelButtonTemplate")
+    reset:SetSize(160, 22)
+    reset:SetPoint("TOPLEFT", x, y)
+    reset:SetText("Reset window position")
+    reset:SetScript("OnClick", function() SlashCmdList.WHOTIPFOREVER("reset") end)
+    AddTooltip(reset, "The window opens in the default tooltip corner again, until you drag it.")
+
+    y = y - 40
+    Label(x, y, "Tip: /whotip toggles cursor / last position, /whotip click cycles the click, /whotip <name> looks a player up.",
         "GameFontHighlightSmall")
 
     panel:SetScript("OnShow", function()
