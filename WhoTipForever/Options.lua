@@ -32,7 +32,7 @@ local function CreatePanel()
     end
 
     Label(x, -16, "WhoTip Forever", "GameFontNormalLarge")
-    Label(x, -40, "Shift-click a player name in chat to see their /who result in a window, with Whisper and Invite.",
+    Label(x, -40, "Click a player name in chat to see their /who result in a window, with Whisper and Invite.",
         "GameFontHighlightSmall")
 
     local y = -70

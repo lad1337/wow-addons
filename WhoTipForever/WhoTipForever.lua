@@ -1,4 +1,4 @@
--- WhoTip Forever: shift-click a player name in chat and their /who result
+-- WhoTip Forever: click (or shift-click) a player name in chat and their /who result
 -- (level, race, class, guild, zone) shows in a window, wherever the chat tab
 -- is, instead of only as a line in the system chat. Idea from WhoTip (Retail).
 --
@@ -20,7 +20,7 @@
 local ADDON_NAME, ns = ...
 
 local db
-local DEFAULTS = { cursor = true, hideChat = false }
+local DEFAULTS = { click = true, cursor = true, hideChat = false }
 local ANSWER_SECONDS = 5
 local WHO_EVENT = "WHO_LIST_UPDATE"
 
@@ -350,22 +350,64 @@ local function Resolve(q, fromList)
 end
 
 ------------------------------------------------------------------------
--- Catching the shift-click
+-- Catching the click on a name
 ------------------------------------------------------------------------
+-- A plain click: the game has already opened a whisper to the player (we only
+-- hook after it). That empty whisper box is closed again and the window opens
+-- instead; its Whisper button does the same thing. A shift-click is the game's
+-- /who, shown in the window too.
 hooksecurefunc(C_FriendList, "SendWho", function()
     if not ownSending then gameWhoTime = GetTime() end
 end)
 
+local function ActiveEditBox()
+    if ChatFrameUtil and ChatFrameUtil.GetActiveWindow then
+        local ok, eb = pcall(ChatFrameUtil.GetActiveWindow)
+        if ok and eb then return eb end
+    end
+    return ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+end
+
+local function TellTarget(eb)
+    if eb.GetTellTarget then
+        local ok, v = pcall(eb.GetTellTarget, eb)
+        if ok and v then return v end
+    end
+    return eb.GetAttribute and eb:GetAttribute("tellTarget")
+end
+
+-- Close the empty whisper box the plain click opened for this player
+local function CloseWhisperTo(key)
+    local eb = ActiveEditBox()
+    if not eb or (eb:GetText() or "") ~= "" then return end
+    local target = TellTarget(eb)
+    if not target or Key(target) ~= key then return end
+    local escape = eb:GetScript("OnEscapePressed")
+    if escape then
+        pcall(escape, eb)
+    else
+        eb:ClearFocus()
+    end
+end
+
 local function OnLinkClick(link, button)
-    if type(link) ~= "string" or button == "RightButton" or not IsShiftKeyDown() then return end
+    if type(link) ~= "string" or button == "RightButton" then return end
     local name = link:match("^player:([^:]+)") or link:match("^playerGM:([^:]+)")
     if not name then return end
-    local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
-    if editBox then return end -- shift-click put the name into the chat box
+    local gameSent
+    if IsShiftKeyDown() and not IsControlKeyDown() and not IsAltKeyDown() then
+        if ActiveEditBox() then return end -- shift-click put the name into the chat box
+        gameSent = gameWhoTime == GetTime()
+    elseif not IsModifierKeyDown() and db and db.click then
+        CloseWhisperTo(Key(name))
+        gameSent = false
+    else
+        return
+    end
     local x, y = GetCursorPosition()
     local scale = UIParent:GetEffectiveScale()
     anchorX, anchorY = x / scale, y / scale
-    Ask(name, gameWhoTime == GetTime())
+    Ask(name, gameSent)
 end
 
 if type(SetItemRef) == "function" then
@@ -393,10 +435,12 @@ end
 -- Settings, slash command
 ------------------------------------------------------------------------
 ns.OPTIONS = {
+    { key = "click", label = "A plain click on a name opens the window",
+      tip = "Instead of starting a whisper (the window has a Whisper button). Off: only shift-click opens it." },
     { key = "cursor", label = "Open the window at the mouse cursor",
       tip = "Off: it opens where game tooltips normally do (bottom right). Drag it anywhere; it stays there while open." },
     { key = "hideChat", label = "Hide the /who answer from chat",
-      tip = "The /who lines of a shift-click lookup don't show in chat; the window has it all." },
+      tip = "The /who lines of a lookup don't show in chat; the window has it all." },
 }
 
 function ns.Get(key) return db[key] end

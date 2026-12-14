@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: WhoTip Forever
-## Notes: Shift-click a player name in chat to see their /who result (level, race, class, guild, zone) in a window with Whisper and Invite. /whotip for settings.
+## Notes: Click a player name in chat to see their /who result (level, race, class, guild, zone) in a window with Whisper and Invite. /whotip for settings.
 ## Version: 1.0
 ## IconTexture: Interface\AddOns\WhoTipForever\img\icon
 ## SavedVariables: WhoTipForeverDB
