@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: WhoTip Forever
+## Notes: Shift-click a player name in chat to see their /who result (level, race, class, guild, zone) in a tooltip. /whotip for settings.
+## Version: 1.0
+## IconTexture: Interface\AddOns\WhoTipForever\img\icon
+## SavedVariables: WhoTipForeverDB
+## AddonCompartmentFunc: WhoTipForever_OnAddonCompartmentClick
+
+WhoTipForever.lua
+Options.lua
