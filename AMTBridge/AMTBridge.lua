@@ -11,7 +11,8 @@
 --   Auctionator turned off (recommended, AMT is the auction tool): AMT's
 --   stand-in "Auctionator" gets a Database whose entries are worked out from
 --   AMT's prices and history when something reads them, and an EventBus that
---   says "full scan complete" when AMT finishes one.
+--   says "full scan complete" when AMT finishes one. Addons that start
+--   Auctionator's full scan (Crafter's Journal) start AMT's.
 --
 --   Auctionator turned on: AMT's prices (your scans and the ones other
 --   players share) are written into Auctionator's real database, and days of
@@ -353,7 +354,28 @@ local function WrapPrices(v1)
     end
 end
 
--- Give other addons an Auctionator with a Database and EventBus.
+-- Auctionator's full scan frame, for addons that start its scan themselves
+-- (Crafter's Journal's Scan button): starts AMT's full scan instead. They
+-- hook C_AuctionHouse.ReplicateItems and read the same listings.
+-- No "inProgress" field: Crafter's Journal, when set to scan on its own,
+-- skips scans marked that way, and it should keep reading AMT's.
+local FullScanFrame = {}
+-- Crafter's Journal asks as the auction house opens and may not ask again, so
+-- passing states don't count as "no": AMT not having seen it open yet, or a
+-- bag scan (InitiateScan stops that one).
+function FullScanFrame:CanInitiate()
+    local S = MR and MR.Scanner
+    if not (S and S.StartFullScan and S.CooldownLeft and MR.db) then return false end
+    return (S.state == "idle" or S.state == "bags") and S:CooldownLeft() == 0
+end
+function FullScanFrame:InitiateScan()
+    if not self:CanInitiate() then return end
+    local S = MR.Scanner
+    if S.state == "bags" then S:Stop() end
+    S:StartFullScan(true)
+end
+
+-- Give other addons an Auctionator with a Database, EventBus and full scan.
 -- force: at login every addon has loaded, so no Auctionator by now means
 -- none is coming, whatever its enable state says.
 local attached = false
@@ -372,6 +394,8 @@ local function Attach(force)
     A.Database = A.Database or Database
     A.EventBus = A.EventBus or EventBus
     A.FullScan = A.FullScan or { Events = { ScanComplete = SCAN_COMPLETE } }
+    A.State = A.State or {}
+    A.State.FullScanFrameRef = A.State.FullScanFrameRef or FullScanFrame
     if A ~= ownStandIn then WrapPrices(A.API and A.API.v1) end
     attached = true
     return true
@@ -604,7 +628,8 @@ SlashCmdList.AMTBRIDGE = function(msg)
             .. " · AMT's stand-in: " .. yn(A ~= nil and MR and A == MR.AuctionatorStandIn)
             .. " · ours: " .. yn(A ~= nil and A == ownStandIn)
             .. " · Database: " .. yn(A and A.Database) .. " (bridge's: " .. yn(A and A.Database == Database) .. ")"
-            .. " · EventBus: " .. yn(A and A.EventBus))
+            .. " · EventBus: " .. yn(A and A.EventBus)
+            .. " · full scan: " .. yn(A and A.State and A.State.FullScanFrameRef))
         Print("AMT market ready: " .. yn(Ready()) .. " · items bridged: " .. entryCount)
     else
         Print(ns.StatusText())
