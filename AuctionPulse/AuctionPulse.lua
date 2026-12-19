@@ -275,18 +275,22 @@ local INDENT = 18 -- an item's name starts after its icon
 local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 }, { "AH", 26 } }
 local COL_GAP = 4
 
+-- How far the shadow runs out past each side. The header and the list share it,
+-- or their edges do not line up.
+local FADE = 20
+
 -- Dark in the middle, fading out to both sides.
-local function FadeBand(owner, layer, alpha, fadeLeft, fadeRight)
+local function FadeBand(owner, layer, alpha)
     local parts = {}
     local l = owner:CreateTexture(nil, layer)
     local m = owner:CreateTexture(nil, layer)
     local r = owner:CreateTexture(nil, layer)
-    l:SetPoint("TOPLEFT", owner, "TOPLEFT", -fadeLeft, 0)
-    l:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", -fadeLeft, 0)
-    l:SetWidth(fadeLeft)
-    r:SetPoint("TOPRIGHT", owner, "TOPRIGHT", fadeRight, 0)
-    r:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", fadeRight, 0)
-    r:SetWidth(fadeRight)
+    l:SetPoint("TOPLEFT", owner, "TOPLEFT", -FADE, 0)
+    l:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", -FADE, 0)
+    l:SetWidth(FADE)
+    r:SetPoint("TOPRIGHT", owner, "TOPRIGHT", FADE, 0)
+    r:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", FADE, 0)
+    r:SetWidth(FADE)
     m:SetPoint("TOPLEFT", l, "TOPRIGHT")
     m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
     m:SetColorTexture(0, 0, 0, alpha)
@@ -305,7 +309,7 @@ end
 
 -- The tracker header's band: dark, fading at both ends, faint gold edges.
 local function HeaderBand(owner)
-    FadeBand(owner, "BACKGROUND", 0.6, 12, 12)
+    FadeBand(owner, "BACKGROUND", 0.6)
     for _, edge in ipairs({ "TOP", "BOTTOM" }) do
         local line = owner:CreateTexture(nil, "BORDER")
         line:SetColorTexture(1, 0.82, 0, 0.33)
@@ -773,7 +777,7 @@ local function CreateWidget()
     bgHolder:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_H)
     bgHolder:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
     bgHolder:SetFrameLevel(frame:GetFrameLevel())
-    local bgParts = FadeBand(bgHolder, "BACKGROUND", 0.4, 10, 28)
+    local bgParts = FadeBand(bgHolder, "BACKGROUND", 0.4)
     background = {
         SetShown = function(_, v) for _, t in ipairs(bgParts) do t:SetShown(v) end end,
     }
