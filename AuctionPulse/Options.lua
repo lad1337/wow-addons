@@ -10,8 +10,6 @@ local OPTIONS = {
     { key = "hideCombat", label = "Hide in combat" },
     { key = "showSold", label = "Show sold auctions",
       tip = "Lists sold auctions with a countdown until the money reaches your mailbox." },
-    { key = "background", label = "Dark background behind the list",
-      tip = "A soft dark band behind the list, fading out at the sides, as the quest tracker has." },
 }
 
 local function AddTooltip(widget, text)

@@ -25,7 +25,6 @@ ns.DEFAULTS = {
     hideEmpty = true,   -- hide while you have no auctions and no sold money on the way
     hideCombat = true,  -- hide in combat
     showSold = true,    -- list sold auctions with the mail countdown
-    background = true,  -- soft dark band behind the list
     scale = 1,
     maxRows = 12,       -- items listed (auctions and sales)
 }
@@ -275,41 +274,21 @@ local INDENT = 18 -- an item's name starts after its icon
 local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 }, { "AH", 26 } }
 local COL_GAP = 4
 
--- How far the shadow runs out past each side. The header and the list share it,
--- or their edges do not line up.
-local FADE = 20
-
--- Dark in the middle, fading out to both sides.
-local function FadeBand(owner, layer, alpha)
-    local parts = {}
-    local l = owner:CreateTexture(nil, layer)
-    local m = owner:CreateTexture(nil, layer)
-    local r = owner:CreateTexture(nil, layer)
-    l:SetPoint("TOPLEFT", owner, "TOPLEFT", -FADE, 0)
-    l:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", -FADE, 0)
-    l:SetWidth(FADE)
-    r:SetPoint("TOPRIGHT", owner, "TOPRIGHT", FADE, 0)
-    r:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", FADE, 0)
-    r:SetWidth(FADE)
-    m:SetPoint("TOPLEFT", l, "TOPRIGHT")
-    m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
-    m:SetColorTexture(0, 0, 0, alpha)
-    for i, t in ipairs({ l, r }) do
-        t:SetColorTexture(1, 1, 1, 1)
-        if t.SetGradient and CreateColor then
-            local clear, dark = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, alpha)
-            if i == 1 then t:SetGradient("HORIZONTAL", clear, dark) else t:SetGradient("HORIZONTAL", dark, clear) end
-        else
-            t:SetColorTexture(0, 0, 0, alpha / 2)
-        end
-    end
-    parts[1], parts[2], parts[3] = l, m, r
-    return parts
-end
-
--- The tracker header's band: dark, fading at both ends, faint gold edges.
+-- The tracker header's band, as One More Quest draws it: darkest in the centre,
+-- fading out a little past both ends, with faint gold edges.
+local BAND_MARGIN, BAND_ALPHA = 8, 0.65
 local function HeaderBand(owner)
-    FadeBand(owner, "BACKGROUND", 0.6)
+    local clear, dark = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, BAND_ALPHA)
+    local l = owner:CreateTexture(nil, "BACKGROUND")
+    l:SetColorTexture(1, 1, 1, 1)
+    l:SetPoint("TOPLEFT", owner, "TOPLEFT", -BAND_MARGIN, 0)
+    l:SetPoint("BOTTOMRIGHT", owner, "BOTTOM", 0, 0)
+    l:SetGradient("HORIZONTAL", clear, dark)
+    local r = owner:CreateTexture(nil, "BACKGROUND")
+    r:SetColorTexture(1, 1, 1, 1)
+    r:SetPoint("TOPLEFT", owner, "TOP", 0, 0)
+    r:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", BAND_MARGIN, 0)
+    r:SetGradient("HORIZONTAL", dark, clear)
     for _, edge in ipairs({ "TOP", "BOTTOM" }) do
         local line = owner:CreateTexture(nil, "BORDER")
         line:SetColorTexture(1, 0.82, 0, 0.33)
@@ -426,7 +405,7 @@ end
 ---------------------------------------------------------------------------
 -- The widget
 ---------------------------------------------------------------------------
-local frame, header, content, chevron, title, countText, statusText, foot1L, foot1R, foot2L, foot2R, background
+local frame, header, content, chevron, title, countText, statusText, foot1L, foot1R, foot2L, foot2R
 local rows = {}
 local dirty = true
 local inCombat = false
@@ -743,7 +722,6 @@ function ns.Refresh()
 
     local showFoot = not db.collapsed
     for _, fs in ipairs({ foot1L, foot1R, foot2L, foot2R }) do fs:SetShown(showFoot) end
-    background:SetShown(db.background and not db.collapsed)
     content:SetShown(not db.collapsed)
     if showFoot then
         foot1L:SetText(TAN .. "Sold today|r " .. WHITE .. (summary.todayN or 0) .. "|r"
@@ -771,16 +749,6 @@ local function CreateWidget()
     frame:SetMovable(true)
     frame:SetScale(db.scale or 1)
     ApplyPosition()
-
-    -- Soft dark band behind the list (not the header), fading to both sides.
-    local bgHolder = CreateFrame("Frame", nil, frame)
-    bgHolder:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -HEADER_H)
-    bgHolder:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-    bgHolder:SetFrameLevel(frame:GetFrameLevel())
-    local bgParts = FadeBand(bgHolder, "BACKGROUND", 0.4)
-    background = {
-        SetShown = function(_, v) for _, t in ipairs(bgParts) do t:SetShown(v) end end,
-    }
 
     header = CreateFrame("Button", nil, frame)
     header:SetPoint("TOPLEFT")
