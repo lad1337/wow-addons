@@ -121,7 +121,7 @@ from others, this session's traffic, and who you got the most prices from.<br>
 <b>WhoTip Forever</b> · <code>WhoTipForever</code><br>
 Click a player name in chat (any tab) – or shift-click it – and their /who result – level, race, class, guild and zone – shows in a
 window like the one an item link opens: it stays until you close it (X or Escape), can be dragged, and has
-<i>Whisper</i> and <i>Invite</i> buttons. A plain click can open the window instead of a whisper, together with it, or not at all. The window opens where you last had it (or at the cursor). Can keep the /who lines out of chat. Names with spaces are
+<i>Target</i>, <i>Inspect</i>, <i>Whisper</i> and <i>Invite</i> buttons (Target and Inspect need the player nearby and are greyed out in combat). A plain click can open the window instead of a whisper, together with it, or not at all. The window opens where you last had it (or at the cursor). Can keep the /who lines out of chat. Names with spaces are
 looked up with the quoted name, and Blizzard's Who list stays shut. Idea from
 <a href="https://www.curseforge.com/wow/addons/whotip">WhoTip</a> (Retail).<br>
 <sub>Setup: <code>/whotip options</code> or Settings → WhoTip · <code>/whotip</code> toggles cursor / last position · <code>/whotip click|reset</code> · <code>/whotip &lt;name&gt;</code> looks someone up</sub>

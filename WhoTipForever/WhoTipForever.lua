@@ -121,7 +121,8 @@ end
 -- The tooltip
 ------------------------------------------------------------------------
 -- A persistent window like the one an item link opens (ItemRefTooltip): it
--- stays until closed (X or Escape), can be dragged, and has Whisper / Invite.
+-- stays until closed (X or Escape), can be dragged, and has Target / Inspect /
+-- Whisper / Invite.
 local tip = CreateFrame("GameTooltip", "WhoTipForeverTooltip", UIParent, "GameTooltipTemplate")
 tip:SetClampedToScreen(true)
 tip:SetFrameStrata("TOOLTIP")
@@ -143,21 +144,21 @@ tip:SetScript("OnDragStop", function(self)
 end)
 tip:HookScript("OnHide", SavePosition) -- HookScript: the template has its own OnHide
 
-local BUTTON_ROW = 30 -- room under the text for the buttons
+local BUTTON_ROWS = 55 -- room under the text for the two rows of buttons
 local close = CreateFrame("Button", nil, tip, "UIPanelCloseButton")
 close:SetSize(26, 26)
 close:SetPoint("TOPRIGHT", 1, 0)
 close:SetScript("OnClick", function() tip:Hide() end)
 
-local function TipButton(text, point, x)
+local function TipButton(text, point, x, y)
     local b = CreateFrame("Button", nil, tip, "UIPanelButtonTemplate")
     b:SetSize(78, 22)
-    b:SetPoint(point, x, 9)
+    b:SetPoint(point, x, y)
     b:SetText(text)
     return b
 end
-local whisperButton = TipButton(WHISPER or "Whisper", "BOTTOMLEFT", 10)
-local inviteButton = TipButton(INVITE or "Invite", "BOTTOMRIGHT", -10)
+local whisperButton = TipButton(WHISPER or "Whisper", "BOTTOMLEFT", 10, 9)
+local inviteButton = TipButton(INVITE or "Invite", "BOTTOMRIGHT", -10, 9)
 
 local shownName -- full name of the player in the window, for the buttons
 whisperButton:SetScript("OnClick", function()
@@ -187,6 +188,111 @@ inviteButton:SetScript("OnClick", function()
     end
 end)
 
+-- Target / Inspect. Targeting is protected, so these are secure buttons that run
+-- a macro. A secure button inside the window would lock the whole window in
+-- combat (no opening, closing or moving), so they are not its children: the
+-- window has plain greyed-out stand-ins, and the secure buttons lie on top of
+-- those while out of combat. In combat only the greyed-out ones are left.
+local targetStandIn = TipButton(TARGET or "Target", "BOTTOMLEFT", 10, 34)
+local inspectStandIn = TipButton(INSPECT or "Inspect", "BOTTOMRIGHT", -10, 34)
+targetStandIn:Disable()
+inspectStandIn:Disable()
+
+-- "First Surname" and "First-Surname" are the same player on this client. A
+-- /targetexact that finds nobody keeps the current target.
+local function TargetMacro(name)
+    local spaced = name:gsub("%-", " ")
+    local dashed = name:gsub(" ", "-")
+    local macro = "/targetexact " .. spaced
+    if dashed ~= spaced then macro = macro .. "\n/targetexact " .. dashed end
+    return macro
+end
+
+-- Is the current target the player with this name? (UnitName's second return
+-- is the surname here)
+local function IsTarget(name)
+    local first, surname = (UnitNameUnmodified or UnitName)("target")
+    first, surname = Readable(first), Readable(surname)
+    if not first or not Readable(UnitIsPlayer("target")) then return false end
+    if surname and surname ~= "" then first = first .. " " .. surname end
+    return first:gsub("%-", " "):lower() == name:gsub("%-", " "):lower()
+end
+
+local function SecureTipButton(standIn, afterClick)
+    local b = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    b:Hide()
+    b:SetFrameStrata("TOOLTIP")
+    b:SetSize(standIn:GetSize())
+    b:SetText(standIn:GetText())
+    b:RegisterForClicks("LeftButtonUp")
+    b:SetAttribute("useOnKeyDown", false)
+    b:SetAttribute("type", "macro")
+    b:SetScript("PostClick", function()
+        if not shownName then return end
+        if not IsTarget(shownName) then
+            Print(shownName .. " is not close enough to target.")
+        elseif afterClick then
+            afterClick()
+        end
+    end)
+    b.standIn = standIn
+    return b
+end
+
+local secureButtons = {
+    SecureTipButton(targetStandIn),
+    SecureTipButton(inspectStandIn, function()
+        if CanInspect and Readable(CanInspect("target")) == false
+            or CheckInteractDistance and Readable(CheckInteractDistance("target", 1)) == false then
+            Print(shownName .. " is too far away to inspect.")
+        elseif InspectUnit then
+            InspectUnit("target")
+        end
+    end),
+}
+
+-- Keep the secure buttons on their stand-ins (the window can be dragged, resized
+-- by its text or closed at any time)
+local inCombat = InCombatLockdown()
+local function HideSecure()
+    if InCombatLockdown() then return end
+    for _, b in ipairs(secureButtons) do b:Hide() end
+end
+local function SyncSecure()
+    if inCombat or InCombatLockdown() then return end
+    for _, b in ipairs(secureButtons) do
+        local at = b.standIn
+        local left, bottom = Readable(at:GetLeft()), Readable(at:GetBottom())
+        if shownName and at:IsVisible() and left and bottom then
+            if b.name ~= shownName then
+                b.name = shownName
+                b:SetAttribute("macrotext", TargetMacro(shownName))
+            end
+            local scale = at:GetEffectiveScale() / UIParent:GetEffectiveScale()
+            if b.left ~= left or b.bottom ~= bottom or b.scale ~= scale then
+                b.left, b.bottom, b.scale = left, bottom, scale
+                b:SetScale(scale)
+                b:ClearAllPoints()
+                b:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
+            end
+            local level = at:GetFrameLevel() + 5
+            if b:GetFrameLevel() ~= level then b:SetFrameLevel(level) end
+            if not b:IsShown() then b:Show() end
+        elseif b:IsShown() then
+            b:Hide()
+        end
+    end
+end
+local sync = CreateFrame("Frame", nil, tip) -- a child: runs only while the window is open
+sync:SetScript("OnUpdate", SyncSecure)
+sync:SetScript("OnHide", HideSecure)
+sync:RegisterEvent("PLAYER_REGEN_DISABLED") -- comes just before the lockdown
+sync:RegisterEvent("PLAYER_REGEN_ENABLED")
+sync:SetScript("OnEvent", function(_, event)
+    inCombat = event == "PLAYER_REGEN_DISABLED"
+    if inCombat then HideSecure() end
+end)
+
 local anchorX, anchorY
 
 local function PlaceTip()
@@ -208,18 +314,21 @@ local function PlaceTip()
     end
 end
 
--- playerName: show the Whisper / Invite buttons for this player
+-- playerName: show the buttons for this player
 local function ShowTip(fill, playerName)
     PlaceTip()
     tip:ClearLines()
     shownName = playerName
     -- right padding for the close button, bottom padding for the buttons
-    pcall(tip.SetPadding, tip, 18, playerName and BUTTON_ROW or 0)
+    pcall(tip.SetPadding, tip, 18, playerName and BUTTON_ROWS or 0)
     pcall(tip.SetMinimumWidth, tip, playerName and 176 or 0)
     fill(tip)
     tip:Show()
     whisperButton:SetShown(playerName ~= nil)
     inviteButton:SetShown(playerName ~= nil)
+    targetStandIn:SetShown(playerName ~= nil)
+    inspectStandIn:SetShown(playerName ~= nil)
+    SyncSecure()
 end
 
 local function ShowLooking(name)
