@@ -431,6 +431,11 @@ local function OpenOptions()
     if ns.category then Settings.OpenToCategory(ns.category:GetID()) end
 end
 
+-- Width of the table's cells with the gaps between them
+local CELLS_W = COL_GAP * (#COLS - 1)
+for _, col in ipairs(COLS) do CELLS_W = CELLS_W + col[2] end
+local AMOUNT_GAP = 4 -- between an item's name and its amount
+
 local function CreateRow(i)
     local row = CreateFrame("Button", nil, content)
     row:RegisterForClicks("LeftButtonUp")
@@ -472,6 +477,14 @@ local function CreateRow(i)
     row.left:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
     row.left:SetJustifyH("LEFT")
     row.left:SetWordWrap(false)
+
+    -- The amount ("x10") after an item's name: its own text, so a long name is
+    -- cut before it and never hides it.
+    row.amount = row:CreateFontString(nil, "OVERLAY")
+    row.amount:SetFontObject(FONT.text)
+    row.amount:SetPoint("LEFT", row.left, "RIGHT", AMOUNT_GAP, 0)
+    row.amount:SetJustifyH("LEFT")
+    row.amount:SetWordWrap(false)
 
     row:SetScript("OnEnter", function(self)
         local s = self.spec
@@ -549,6 +562,18 @@ local function PlaceRow(i, y, s)
     row.left:SetTextColor(c[1], c[2], c[3])
     row.right:SetTextColor(1, 1, 1)
     row.left:SetText(s.left or "")
+    row.amount:SetText(s.amount or "")
+    if s.amount and s.cells then
+        -- as wide as the name, at most what the amount leaves free
+        local room = WIDTH - leftX - COL_GAP - CELLS_W
+            - AMOUNT_GAP - math.ceil(row.amount:GetStringWidth())
+        local want = math.ceil(row.left:GetUnboundedStringWidth()) + 1
+        row.left:ClearAllPoints()
+        row.left:SetPoint("LEFT", row, "LEFT", leftX, 0)
+        row.left:SetWidth(math.max(1, math.min(want, room)))
+    else
+        row.left:SetWidth(0) -- between its two anchors
+    end
     row.right:SetText(s.cells and "" or (s.right or ""))
     for i, fs in ipairs(row.cells) do
         fs:SetText(s.cells and s.cells[i] or "")
@@ -614,9 +639,12 @@ local function BuildSpecs(groups, waiting, inBox)
                         local _, _, _, hex = MR.QualityColor(quality)
                         if not quality or quality <= 1 then hex = GOLD end
                         local live = g.n - g.sold
-                        local left = (hex or GOLD) .. g.name .. "|r" .. (live > 1 and (TAN .. " x" .. live .. "|r") or "")
-                        if g.sold > 0 then left = left .. GREEN .. " +" .. g.sold .. " sold|r" end
-                        specs[#specs + 1] = { kind = "item", group = g, icon = texture, left = left, cells = {
+                        local left = (hex or GOLD) .. g.name .. "|r"
+                        local amount = live > 1 and (TAN .. "x" .. live .. "|r") or nil
+                        if g.sold > 0 then
+                            amount = (amount and amount .. " " or "") .. GREEN .. "+" .. g.sold .. " sold|r"
+                        end
+                        specs[#specs + 1] = { kind = "item", group = g, icon = texture, left = left, amount = amount, cells = {
                             g.state ~= "ended" and (GREY .. LeftText(g.left) .. "|r") or "",
                             StatusCell(g),
                             g.state ~= "ended" and (PctText(g.mine, g.value) or (GREY .. "--|r")) or "",
@@ -640,14 +668,14 @@ local function BuildSpecs(groups, waiting, inBox)
                 else
                     shown = shown + 1
                     local name = r.name or (r.itemID and ItemName(r.itemID)) or "Sold item"
-                    local qty = r.qty and r.qty > 1 and (TAN .. " x" .. r.qty .. "|r") or ""
+                    local qty = r.qty and r.qty > 1 and (TAN .. "x" .. r.qty .. "|r") or nil
                     local status
                     if isWaiting then
                         status = GREEN .. (r.exact and "" or "<") .. MR.Sales.Countdown((r.eta or 0) - time()) .. "|r"
                     else
                         status = YELLOW_MAIL
                     end
-                    specs[#specs + 1] = { kind = "item", sale = r, left = GOLD .. name .. "|r" .. qty,
+                    specs[#specs + 1] = { kind = "item", sale = r, left = GOLD .. name .. "|r", amount = qty,
                         icon = r.itemID and (ItemLook(r.itemID)) or 133784,
                         cells = { "", status, "", SaleText(r) } }
                 end
