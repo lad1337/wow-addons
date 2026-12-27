@@ -21,6 +21,7 @@
 -- Nothing of Auctionator or Advanced Market Tool is changed on disk.
 --
 -- /amtbridge          status
+-- /amtbridge list     Crafter's Journal's shopping list on AMT's (List.lua)
 -- /amtbridge options  settings page (Options.lua)
 
 local ADDON_NAME, ns = ...
@@ -32,6 +33,7 @@ ns.DEFAULTS = {
     notifyScans = true,   -- tell Auctionator readers when AMT finishes a full scan (Auctionator off)
     notifyShared = false, -- ... and when other players' prices arrive (at most every 15 minutes)
     feedReal = true,      -- Auctionator on: write AMT's prices into its database
+    listSync = true,      -- Crafter's Journal's shopping list on AMT's Shopping List (List.lua)
 }
 
 local floor, max = math.floor, math.max
@@ -577,6 +579,10 @@ end
 function ns.Get(key) return db[key] end
 function ns.Set(key, value)
     db[key] = value
+    if key == "listSync" then
+        ns.ListSync()
+        return
+    end
     ns.SettingChanged(key)
 end
 
@@ -617,7 +623,13 @@ SlashCmdList.AMTBRIDGE = function(msg)
     elseif msg == "sync" then
         Attach(true)
         ns.Sync()
+        ns.ListSync()
         Print("Synced. " .. ns.StatusText())
+    elseif msg == "list" then
+        ns.PrintList()
+    elseif msg == "list reset" then
+        ns.ListSync(true)
+        Print("What you lowered or removed by hand is going back on AMT's Shopping List.")
     elseif msg == "debug" then
         local function yn(v) return v and "|cff60e060yes|r" or "|cffff5050no|r" end
         local A = Auctionator
@@ -633,7 +645,8 @@ SlashCmdList.AMTBRIDGE = function(msg)
         Print("AMT market ready: " .. yn(Ready()) .. " · items bridged: " .. entryCount)
     else
         Print(ns.StatusText())
-        Print("/amtbridge options · /amtbridge sync · /amtbridge debug")
+        Print(ns.ListStatusText())
+        Print("/amtbridge options · /amtbridge sync · /amtbridge list · /amtbridge list reset · /amtbridge debug")
     end
 end
 

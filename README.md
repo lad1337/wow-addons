@@ -94,8 +94,10 @@ Lets Advanced Market Tool be your auction tool while Forever Portfolio (and othe
 Auctionator) still gets prices <i>and</i> price history. With Auctionator turned off (recommended), AMT (or the bridge itself)
 answers for it and the bridge adds Auctionator's price database (worked out from AMT's history) and its
 "scan complete" event; Crafter's Journal's Scan button starts AMT's full scan. With Auctionator on, AMT's prices and missing history days are written into
-Auctionator's database. Pick lowest buyout (like Auctionator) or AMT's market value as the price.<br>
-<sub>Setup: <code>/amtbridge</code> (status) or Settings → AMT Bridge · <code>/amtbridge sync|debug|options</code> · needs AdvancedMarketTool or AMT Core</sub>
+Auctionator's database. Pick lowest buyout (like Auctionator) or AMT's market value as the price.
+It also puts Crafter's Journal's shopping list on AMT's Shopping List and keeps it up to date as you buy (bags and mail counted,
+merchant materials left out). Your own items there stay; what you change by hand on a synced item sticks until Crafter's Journal no longer needs it.<br>
+<sub>Setup: <code>/amtbridge</code> (status) or Settings → AMT Bridge · <code>/amtbridge sync|list|list reset|debug|options</code> · needs AdvancedMarketTool or AMT Core</sub>
 </td>
 </tr>
 <tr>

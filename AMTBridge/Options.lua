@@ -80,6 +80,13 @@ local function CreatePanel()
         "Each price AMT gets (your scans and shared ones) is saved in Auctionator's database too, and days of history Auctionator lacks are filled in from AMT's.",
         function() return ns.Get("feedReal") end, function(v) ns.Set("feedReal", v) end)
 
+    y = y - 40
+    Label(x, y, "Crafter's Journal", "GameFontNormal")
+    y = y - 20
+    Check(y, "ListSync", "Put Crafter's Journal's shopping list on Advanced Market Tool's Shopping List",
+        "What Crafter's Journal still needs from the auction house, kept up to date as you buy. Your own items on that list stay. Amounts you raise, lower or remove by hand stay that way until Crafter's Journal no longer needs the item (/amtbridge list reset puts them back).\n\nTurned off: its items are taken off the list again.",
+        function() return ns.Get("listSync") end, function(v) ns.Set("listSync", v) end)
+
     y = y - 44
     Label(x, y, "Advanced Market Tool is your auction tool; Forever Portfolio reads its prices through this bridge.\n\n"
         .. "Recommended: turn Auctionator off in the AddOns list. Advanced Market Tool then answers for it\n"
