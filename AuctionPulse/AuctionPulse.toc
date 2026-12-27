@@ -8,4 +8,5 @@
 ## AddonCompartmentFunc: AuctionPulse_OnAddonCompartmentClick
 
 AuctionPulse.lua
+Online.lua
 Options.lua

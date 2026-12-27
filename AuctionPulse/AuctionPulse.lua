@@ -25,6 +25,7 @@ ns.DEFAULTS = {
     hideEmpty = true,   -- hide while you have no auctions and no sold money on the way
     hideCombat = true,  -- hide in combat
     showSold = true,    -- list sold auctions with the mail countdown
+    showOnline = true,  -- players online in the header (Online.lua)
     scale = 1,
     maxRows = 12,       -- items listed (auctions and sales)
 }
@@ -219,7 +220,12 @@ local function Collect()
         for _, a in ipairs(g.auctions) do
             if g.low and a.unit and g.low < round(a.unit) and (not first or a.unit < first.unit) then first = a end
         end
-        if first then g.cheaper, g.cheaperMore = CheaperThan(first, g.listings, mineBy[id] or {}) end
+        if first then
+            g.cheaper, g.cheaperMore = CheaperThan(first, g.listings, mineBy[id] or {})
+            g.cheaperWhen = g.listings and g.listings.ts
+            -- Only a lower price came in, without the listings: at least one.
+            if not g.cheaper then g.cheaper, g.cheaperMore, g.cheaperWhen = 1, true, g.lowWhen end
+        end
         -- Newest price data we have for the item, from anyone.
         local ts = g.stats and g.stats.ts
         if g.listings and g.listings.ts and (not ts or g.listings.ts > ts) then ts = g.listings.ts end
@@ -365,7 +371,7 @@ local function GroupTooltip(owner, g)
     end
     if g.state == "undercut" and g.cheaper then
         GameTooltip:AddDoubleLine("Cheaper than yours", RED .. MR.Commas(g.cheaper) .. (g.cheaperMore and "+" or "") .. "|r "
-            .. GREY .. "(" .. MR.Ago(g.listings.ts) .. ")|r", 1, 1, 1, 1, 1, 1)
+            .. GREY .. "(" .. MR.Ago(g.cheaperWhen) .. ")|r", 1, 1, 1, 1, 1, 1)
     end
     GameTooltip:AddDoubleLine("Market value", Full(g.value) .. "  " .. (PctText(g.mine, g.value) or ""), 1, 1, 1, 1, 1, 1)
     if st then
@@ -646,7 +652,7 @@ local function BuildSpecs(groups, waiting, inBox)
         local heads = {}
         for i, col in ipairs(COLS) do heads[i] = GREY .. col[1] .. "|r" end
         specs[1] = { kind = "cols", left = GREY .. "Item|r", cells = heads,
-            tip = "AH: how many of the item are for sale on the auction house, yours included; when undercut, first how many of them are cheaper than yours (12/76). Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
+            tip = "AH: how many of the item are for sale on the auction house, yours included; when undercut, first how many of them are cheaper than yours (12/76; 1+ when only the lower price is known). Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
     end
     local max = db.maxRows or 12
     local byState = {}
@@ -772,6 +778,10 @@ function ns.Refresh()
     else
         s = ""
     end
+    local online = ns.OnlineTotal()
+    if online then
+        s = TAN .. BreakUpLargeNumbers(online) .. " online|r" .. (s ~= "" and (GREY .. " · |r" .. s) or "")
+    end
     statusText:SetText(s)
     SetChevron(chevron, not db.collapsed)
 
@@ -848,6 +858,7 @@ local function CreateWidget()
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Auction Pulse")
         GameTooltip:AddLine("Click: fold / unfold. Right-click: settings." .. (db.locked and "" or " Drag: move."), 1, 1, 1, true)
+        ns.OnlineTooltip(GameTooltip)
         GameTooltip:Show()
     end)
     header:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -966,6 +977,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
             return
         end
         CreateWidget()
+        ns.StartOnline()
         if ns.CreateOptions then ns.CreateOptions() end
         events:UnregisterEvent("ADDON_LOADED")
     elseif frame then
