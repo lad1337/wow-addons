@@ -299,11 +299,12 @@ local FONT = {
     zone = MakeFont("AuctionPulseFontZone", "GameFontNormalSmall"),
 }
 
-local WIDTH, HEADER_H, FOOT_LINE = 352, 24, 13
+local WIDTH, HEADER_H, FOOT_LINE = 330, 24, 13
 local ROW_H = { section = 18, cols = 13, item = 16, note = 15 }
 local INDENT = 18 -- an item's name starts after its icon
--- The table's columns, right to left: width each
-local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 }, { "AH", 48 } }
+-- The table's columns, right to left: width each (AH, the last, gets wider in
+-- a row whose text needs it, "12/76"; that row's name gives up the space)
+local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 }, { "AH", 26 } }
 local COL_GAP = 4
 
 -- The tracker header's band, as One More Quest draws it: darkest in the centre,
@@ -599,9 +600,15 @@ local function PlaceRow(i, y, s)
     row.right:SetTextColor(1, 1, 1)
     row.left:SetText(s.left or "")
     row.amount:SetText(s.amount or "")
+    for i, fs in ipairs(row.cells) do
+        fs:SetText(s.cells and s.cells[i] or "")
+    end
+    local ah, ahWidth = row.cells[#COLS], COLS[#COLS][2]
+    local extra = math.max(0, math.ceil(ah:GetUnboundedStringWidth()) + 1 - ahWidth)
+    ah:SetWidth(ahWidth + extra)
     if s.amount and s.cells then
         -- as wide as the name, at most what the amount leaves free
-        local room = WIDTH - leftX - COL_GAP - CELLS_W
+        local room = WIDTH - leftX - COL_GAP - CELLS_W - extra
             - AMOUNT_GAP - math.ceil(row.amount:GetStringWidth())
         local want = math.ceil(row.left:GetUnboundedStringWidth()) + 1
         row.left:ClearAllPoints()
@@ -611,9 +618,6 @@ local function PlaceRow(i, y, s)
         row.left:SetWidth(0) -- between its two anchors
     end
     row.right:SetText(s.cells and "" or (s.right or ""))
-    for i, fs in ipairs(row.cells) do
-        fs:SetText(s.cells and s.cells[i] or "")
-    end
     row:EnableMouse(s.kind ~= "note" or s.tip ~= nil)
     row:Show()
     return h
