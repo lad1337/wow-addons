@@ -11,7 +11,7 @@ local OPTIONS = {
     { key = "showSold", label = "Show sold auctions",
       tip = "Lists sold auctions with a countdown until the money reaches your mailbox." },
     { key = "showOnline", label = "Show players online",
-      tip = "Counts your faction's players with a few /who searches every 10 minutes (sent with your clicks if the game asks for that). Level ranges are in the header's tooltip." },
+      tip = "Estimates your faction's players online from about 20 small /who searches every 20 minutes (sent with your clicks if the game asks for that). Level ranges are in the header's tooltip." },
 }
 
 local function AddTooltip(widget, text)

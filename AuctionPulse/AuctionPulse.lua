@@ -778,9 +778,9 @@ function ns.Refresh()
     else
         s = ""
     end
-    local online, partial = ns.OnlineTotal()
+    local online, more = ns.OnlineTotal()
     if online then
-        s = TAN .. BreakUpLargeNumbers(online) .. (partial and "+" or "") .. " online|r" .. (s ~= "" and (GREY .. " · |r" .. s) or "")
+        s = TAN .. ns.OnlineText(online, more) .. " online|r" .. (s ~= "" and (GREY .. " · |r" .. s) or "")
     end
     statusText:SetText(s)
     SetChevron(chevron, not db.collapsed)
