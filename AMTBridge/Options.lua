@@ -89,7 +89,7 @@ local function CreatePanel()
 
     y = y - 26
     Check(y, "RecipeHelp", "Profession window: show bag and bank amounts, and a button that adds missing reagents to the list",
-        "Under each reagent: how many are in your bags, your bank and (bought in Advanced Market Tool) the mail. The button puts what is still missing for the recipe on Advanced Market Tool's Shopping List.",
+        "Under each reagent: how many are in your bags, your bank and (bought in Advanced Market Tool) the mail. The button puts what is still missing for the recipe on Advanced Market Tool's Shopping List; for reagents you can craft, their materials.",
         function() return ns.Get("recipeHelp") end, function(v) ns.Set("recipeHelp", v) end)
 
     y = y - 44

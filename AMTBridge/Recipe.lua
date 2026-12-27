@@ -5,7 +5,9 @@
 -- make an item, so not for enchants. This reads the reagents from the game.
 --
 -- What's missing = needed (times the "how many" box) - bags - bank - bought
--- in AMT and still in the mailbox. It is added on top of what the list has,
+-- in AMT and still in the mailbox. A missing reagent this character can craft
+-- (Bolt of Linen Cloth) is replaced by its own materials, less what you have
+-- of those, and so on down. What is left to buy is added on top of what the list has,
 -- so two recipes that share a reagent both get theirs. What each recipe put
 -- there is remembered (AMTBridgeDB.recipes), so a second click only adds what
 -- is still short, never the same again.
@@ -90,33 +92,125 @@ local function CountAll(ids)
     return bags, bank, mail
 end
 
--- { id, need, bags, bank, mail, missing, add } per reagent; add = what a
--- click would put on the list.
+-- { out = what one craft makes, reagents = { { ids, q } } } when this character
+-- has learned to make the item (AMT saves that from the profession windows),
+-- else nil. Not for daily cooldowns, nor for two items made from each other.
+local function CraftOf(id, inner)
+    local C = MR.Crafting
+    local d = C and C.CharData and C:CharData()
+    if not (d and d.learned) then return nil end
+    local learned = false
+    for _, list in pairs(d.learned) do
+        if type(list) == "table" and list[id] then learned = true end
+    end
+    local r = learned and C:Get(id)
+    if type(r) ~= "table" or type(r.r) ~= "table" or #r.r == 0 then return nil end
+    if r.rid and GetSpellBaseCooldown then
+        local ok, ms = pcall(GetSpellBaseCooldown, r.rid)
+        if ok and type(ms) == "number" and ms > 60000 then return nil end
+    end
+    for _, m in ipairs(r.r) do
+        for _, mid in ipairs(m.ids) do
+            if mid == id then return nil end
+            local back = not inner and CraftOf(mid, true)
+            for _, bm in ipairs(back and back.reagents or {}) do
+                if tContains(bm.ids, id) then return nil end
+            end
+        end
+    end
+    return { out = max(1, math.floor(tonumber(r.n) or 1)), reagents = r.r }
+end
+
+-- rows: { id, need, have, missing, craft } per reagent of the recipe;
+-- craft = you can make the missing ones.
+-- buy: { id, missing, bound, listed, add } per item to buy for it; add = what
+-- a click would put on the list.
+-- make: { id, n } per item to craft first.
 local function Materials(recipeID, crafts)
+    local rows, buy, make = {}, {}, {}
     local ok, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
-    if not ok or type(schematic) ~= "table" then return {} end
-    local rows, byID = {}, {}
+    if not ok or type(schematic) ~= "table" then return rows, buy, make end
+    local mine = AMTBridgeDB.recipes and AMTBridgeDB.recipes[recipeID] or {}
+    local stock, buyByID, makeByID = {}, {}, {}
+
+    local function Listed(id) return HasList() and MR.Shop:Get(id) or 0 end
+    -- what you have of it is used once, whatever asks for it
+    local function Take(ids, n)
+        for _, id in ipairs(ids) do
+            if not stock[id] then
+                local bags, bank, mail = Count(id)
+                stock[id] = bags + bank + mail
+            end
+            local use = min(stock[id], n)
+            stock[id], n = stock[id] - use, n - use
+        end
+        return n
+    end
+    local function Buy(id, n)
+        local b = buyByID[id]
+        if not b then
+            b = { id = id, missing = 0 }
+            buyByID[id] = b
+            buy[#buy + 1] = b
+        end
+        b.missing = b.missing + n
+    end
+    -- n of it are missing: from its materials if you can craft it
+    local function Get(id, n, path, depth)
+        local r = not path[id] and depth < 6 and CraftOf(id)
+        if not r then Buy(id, n) return false end
+        -- this recipe already put it on the list itself: that many are bought
+        local listed = min(mine[id] or 0, Listed(id), n)
+        if listed > 0 then
+            Buy(id, listed)
+            n = n - listed
+            if n == 0 then return false end
+        end
+        local times = math.ceil(n / r.out)
+        local m = makeByID[id]
+        if not m then
+            m = { id = id, n = 0 }
+            makeByID[id] = m
+        end
+        m.n = m.n + times * r.out
+        stock[id] = (stock[id] or 0) + times * r.out - n -- made too many: left over
+        path[id] = true
+        for _, reagent in ipairs(r.reagents) do
+            local left = Take(reagent.ids, reagent.q * times)
+            if left > 0 then Get(reagent.ids[1], left, path, depth + 1) end
+        end
+        path[id] = nil
+        if not m.listed then -- after its materials: the order to craft in
+            m.listed = true
+            make[#make + 1] = m
+        end
+        return true
+    end
+
+    local byID = {}
     for _, s in ipairs(schematic.reagentSlotSchematics or {}) do
         local ids = SlotItems(s)
         if ids then
             local r = byID[ids[1]]
             if not r then
-                r = { id = ids[1], need = 0 }
-                r.bags, r.bank, r.mail = CountAll(ids)
+                r = { id = ids[1], ids = ids, need = 0 }
                 byID[r.id] = r
                 rows[#rows + 1] = r
             end
             r.need = r.need + s.quantityRequired * crafts
         end
     end
-    local mine = AMTBridgeDB.recipes and AMTBridgeDB.recipes[recipeID] or {}
+    -- the recipe's own reagents first, then what is left goes into crafting
+    for _, r in ipairs(rows) do r.missing = Take(r.ids, r.need) end
     for _, r in ipairs(rows) do
-        r.missing = max(0, r.need - r.bags - r.bank - r.mail)
-        r.bound = SoulboundOnPickup(r.id)
-        r.listed = HasList() and MR.Shop:Get(r.id) or 0
-        r.add = r.bound and 0 or max(0, r.missing - min(mine[r.id] or 0, r.listed))
+        if r.missing > 0 then r.craft = Get(r.id, r.missing, {}, 0) end
     end
-    return rows
+    for _, b in ipairs(buy) do
+        b.bound = SoulboundOnPickup(b.id)
+        b.listed = Listed(b.id)
+        b.add = b.bound and 0 or max(0, b.missing - min(mine[b.id] or 0, b.listed))
+    end
+    return rows, buy, make
 end
 
 ---------------------------------------------------------------------------
@@ -139,7 +233,8 @@ local function OnClick()
     local recipes = AMTBridgeDB.recipes
     Prune(recipes)
     local added = {}
-    for _, r in ipairs(Materials(recipeID, Crafts())) do
+    local _, buy, make = Materials(recipeID, Crafts())
+    for _, r in ipairs(buy) do
         if r.add > 0 then
             recipes[recipeID] = recipes[recipeID] or {}
             recipes[recipeID][r.id] = r.missing
@@ -147,7 +242,15 @@ local function OnClick()
             added[#added + 1] = r.add .. " " .. Name(r.id)
         end
     end
-    if #added > 0 then ns.Print("On AMT's Shopping List: " .. table.concat(added, ", ") .. ".") end
+    if #added > 0 then
+        local text = "On AMT's Shopping List: " .. table.concat(added, ", ") .. "."
+        if #make > 0 then
+            local first = {}
+            for i, m in ipairs(make) do first[i] = m.n .. " " .. Name(m.id) end
+            text = text .. " Craft first: " .. table.concat(first, ", ") .. "."
+        end
+        ns.Print(text)
+    end
     dirty = true
 end
 
@@ -157,20 +260,21 @@ local function ShowTooltip(self)
     local crafts = Crafts()
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:AddLine("Missing reagents" .. (crafts > 1 and (" for " .. crafts .. " crafts") or ""))
-    for _, r in ipairs(Materials(recipeID, crafts)) do
-        local right
-        if r.missing == 0 then
-            right = GREEN .. "you have enough|r"
-        elseif r.bound then
-            right = r.missing .. " missing, can't be bought"
-        elseif r.add == 0 then
-            right = r.missing .. " missing, on the list"
-        else
-            right = r.missing .. " missing, adds " .. r.add
-        end
+    local rows, buy = Materials(recipeID, crafts)
+    for _, r in ipairs(rows) do
+        local right = r.missing == 0 and (GREEN .. "you have enough|r")
+            or r.craft and (r.missing .. " missing, you can craft it") or (r.missing .. " missing")
         GameTooltip:AddDoubleLine(r.need .. " " .. Name(r.id), right, 1, 1, 1, 1, 0.82, 0)
     end
-    GameTooltip:AddLine("Counts your bags, your bank, and what you bought in Advanced Market Tool that is still in the mail. "
+    if #buy > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("To buy")
+        for _, b in ipairs(buy) do
+            local right = b.bound and "can't be bought" or b.add == 0 and "on the list" or ("adds " .. b.add)
+            GameTooltip:AddDoubleLine(b.missing .. " " .. Name(b.id), right, 1, 1, 1, 1, 0.82, 0)
+        end
+    end
+    GameTooltip:AddLine("Counts your bags, your bank, and what you bought in Advanced Market Tool that is still in the mail. For reagents you can craft, their materials are added instead. "
         .. "Added on top of what's already on its Shopping List.", 0.7, 0.7, 0.7, true)
     GameTooltip:Show()
 end
@@ -198,15 +302,16 @@ local function PlaceButton()
     end
 end
 
-local function UpdateButton(rows)
-    local missing, add = false, false
-    for _, r in ipairs(rows) do
-        if r.missing > 0 then missing = true end
-        if r.add > 0 then add = true end
+local function UpdateButton(rows, buy, make)
+    local add, listed = false, false
+    for _, b in ipairs(buy) do
+        if b.add > 0 then add = true elseif not b.bound then listed = true end
     end
     button:SetShown(#rows > 0 and HasList())
     button:SetText(add and "Add missing to shopping list"
-        or missing and "Missing: on the shopping list" or "Nothing missing")
+        or listed and "Missing: on the shopping list"
+        or #buy > 0 and "Missing: can't be bought"
+        or #make > 0 and "You can craft what's missing" or "Nothing missing")
     button:SetEnabled(add)
     button:SetWidth((button:GetFontString():GetStringWidth() or 150) + 24)
     PlaceButton()
@@ -241,7 +346,9 @@ local function UpdateSlots(on)
                 if mail > 0 then text = text .. "  " .. Part("Mail", mail) end
                 fs:SetText(text)
                 fs:ClearAllPoints()
-                fs:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -1)
+                -- the name's box has room for two lines: go by its text
+                local h = name.GetStringHeight and name:GetStringHeight() or 0
+                fs:SetPoint("TOPLEFT", name, "LEFT", 0, -math.ceil(h / 2) - 1)
                 fs:Show()
             end
         end
