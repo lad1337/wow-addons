@@ -778,9 +778,9 @@ function ns.Refresh()
     else
         s = ""
     end
-    local online = ns.OnlineTotal()
+    local online, partial = ns.OnlineTotal()
     if online then
-        s = TAN .. BreakUpLargeNumbers(online) .. " online|r" .. (s ~= "" and (GREY .. " · |r" .. s) or "")
+        s = TAN .. BreakUpLargeNumbers(online) .. (partial and "+" or "") .. " online|r" .. (s ~= "" and (GREY .. " · |r" .. s) or "")
     end
     statusText:SetText(s)
     SetChevron(chevron, not db.collapsed)
@@ -847,6 +847,7 @@ local function CreateWidget()
     end)
     header:SetScript("OnClick", function(self, button)
         if self.dragged then self.dragged = false return end
+        ns.OnlineClick()
         if button == "RightButton" then
             OpenOptions()
         else
@@ -854,13 +855,18 @@ local function CreateWidget()
             ns.Refresh()
         end
     end)
-    header:SetScript("OnEnter", function(self)
+    local function HeaderTooltip(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Auction Pulse")
         GameTooltip:AddLine("Click: fold / unfold. Right-click: settings." .. (db.locked and "" or " Drag: move."), 1, 1, 1, true)
         ns.OnlineTooltip(GameTooltip)
         GameTooltip:Show()
-    end)
+    end
+    header:SetScript("OnEnter", HeaderTooltip)
+    -- kept current while you look at it
+    function ns.UpdateHeaderTooltip()
+        if GameTooltip:IsOwned(header) and header:IsMouseOver() then HeaderTooltip(header) end
+    end
     header:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     chevron = Chevron(header, 12)
@@ -992,7 +998,9 @@ SLASH_AUCTIONPULSE2 = "/auctionpulse"
 SlashCmdList.AUCTIONPULSE = function(msg)
     if not db or not frame then return end
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
-    if msg == "lock" then
+    if msg == "online" then
+        ns.OnlineStatus()
+    elseif msg == "lock" then
         db.locked = not db.locked
         Print(db.locked and "locked." or "unlocked - drag the header to move it.")
     elseif msg == "reset" then
