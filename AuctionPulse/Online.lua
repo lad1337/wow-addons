@@ -20,7 +20,7 @@ local ADDON_NAME, ns = ...
 
 local EVENT = "WHO_LIST_UPDATE"
 local EVERY = 20 * 60        -- between two counts
-local HELD_UP = 20 * 60      -- a count that takes longer is started over
+local HELD_UP = 20 * 60      -- a count that takes longer is closed with the groups it has
 local GAP, GAP_OTHER = 6, 12 -- after our own last /who, after anyone else's
 local ANSWER = 8             -- how long an answer is waited for
 local RETRY = 2 * 60         -- after a count that got no answers
@@ -28,7 +28,8 @@ local KEEP, KEEP_DAYS = 100, 14 -- earlier counts kept per group
 local NEED = 5               -- earlier counts needed to know what is usual
 local MOST = 50              -- the game never answers with more
 local ROOM, FEW = 30, 5      -- a new group has at most / at least this many
-local TRIES = 15             -- searches for one group before it is left for later
+local TRIES = 15             -- searches for one group before it is looked for afresh
+local TRIES_NOW = 4          -- ... and of those in one count, so the others get their turn
 local LEVELS = { 8, 16, 24, 32, 40, 48, 56, 60, 60, 60 } -- a group at each
 local BANDS = { { 1, 29 }, { 30, 59 }, { 60, 60 } }      -- as shown
 
@@ -41,8 +42,8 @@ local function Text(v)
     return type(v) == "string" and v ~= "" and v or nil
 end
 
--- Saved per realm and faction: { v, ts, runs, log, groups = { per LEVELS:
--- { level, class, race, zone, ready, hist = { { ts, n }, newest first } } } }
+-- Saved per realm and faction: { v, ts, runs, run, log, groups = { per LEVELS:
+-- { level, class, race, zone, ready, tries, silent, hist = { { ts, n }, newest first } } } }
 local VERSION = 3
 local function Store()
     if not AuctionPulseDB then return nil end
@@ -89,7 +90,7 @@ end
 -- Asking
 ---------------------------------------------------------------------------
 local pending            -- the question out: { group, at }
-local run                -- the running count: { i = group asked now, tries, values, at }
+local run                -- the running count: { i = group asked now, tries, values, at }, saved too
 local choices = {}       -- per group: { attr, values } still to pick from
 local misses = 0         -- questions in a row without an answer
 local waitUntil = 0      -- GetTime() before which nothing is asked
@@ -195,6 +196,7 @@ end
 
 local function StartOver(i, g)
     g.class, g.race, g.zone, g.ready, g.full = nil, nil, nil, nil, nil
+    g.tries, g.silent = nil, nil
     g.hist = {}
     choices[i] = nil
 end
@@ -211,7 +213,7 @@ end
 local function Done()
     local s, t = Store(), time()
     local values = run.values
-    run = nil
+    run, s.run = nil, nil
     local any = false
     for i, g in ipairs(s.groups) do
         local n = values[i]
@@ -237,6 +239,7 @@ local function Done()
     else
         waitUntil = GetTime() + RETRY
     end
+    Note(any and ("count " .. s.runs .. " done") or "count without a single group")
     ns.MarkDirty()
 end
 
@@ -252,31 +255,45 @@ local function Answer(n, rows)
     local i = run.i
     local g = Store().groups[i]
     if g.ready then
-        NextGroup(n)
+        if rows then
+            g.silent = nil
+            NextGroup(n)
+        else -- unknown rather than 0
+            g.silent = (g.silent or 0) + 1
+            if g.silent >= 3 then StartOver(i, g) end
+            NextGroup(false)
+        end
         return
     end
     run.tries = run.tries + 1
-    if run.tries >= TRIES then
+    g.tries = (g.tries or 0) + 1
+    if g.tries >= TRIES then
         Note("no good group at level " .. g.level .. " for now")
         StartOver(i, g)
         NextGroup(false)
         return
     end
+    -- still looking: goes on from here in the next count when it takes long
+    local function Later()
+        if run.tries >= TRIES_NOW then NextGroup(false) end
+    end
     if n > ROOM then
-        if rows and Narrow(i, g, rows) then return end
+        if rows and Narrow(i, g, rows) then return Later() end
         if n >= MOST then
+            local tries = g.tries
             StartOver(i, g) -- nothing left to narrow it by: another way down
-            return
+            g.tries = tries
+            return Later()
         end
     elseif n < FEW then
-        if Pick(i, g) then return end
+        if Pick(i, g) then return Later() end
         if not rows then -- silence, and nothing else to try: not a group
             StartOver(i, g)
             NextGroup(false)
             return
         end
     end
-    g.ready = true
+    g.ready, g.tries = true, nil
     choices[i] = nil
     Note("group: " .. Label(g) .. " (" .. n .. ")")
     NextGroup(n)
@@ -325,15 +342,22 @@ local function Due()
     if list and list:IsVisible() then return false end -- you're using it
     local s = Store()
     if not s then return false end
-    if run and t - run.at > HELD_UP then run = nil end -- held up too long (combat)
+    if run and time() - run.at > HELD_UP then -- few clicks, combat: keep what there is
+        Done()
+        return false
+    end
     return run ~= nil or not s.ts or time() - s.ts >= EVERY
 end
 
 -- From a click of yours (the world, the header): the game takes a /who then.
 function ns.OnlineClick()
     if not Due() then return end
-    if not run then run = { i = 1, tries = 0, values = {}, at = GetTime() } end
-    Ask(Store().groups[run.i])
+    local s = Store()
+    if not run then
+        run = { i = 1, tries = 0, values = {}, at = time() }
+        s.run = run -- a /reload goes on with it
+    end
+    Ask(s.groups[run.i])
 end
 
 local function Tick()
@@ -343,10 +367,10 @@ local function Tick()
     pending = nil
     Release()
     misses = misses + 1
-    if misses >= 4 then
+    if misses >= 6 then
         Note("no answers, trying again later")
-        run, misses, waitUntil = nil, 0, GetTime() + RETRY
-    elseif misses == 2 and run then
+        misses, waitUntil = 0, GetTime() + RETRY -- the count goes on then
+    elseif misses % 2 == 0 and run then
         -- the game may stay silent when nobody matches
         Note(Query(g) .. ": no answer")
         Answer(0, nil)
@@ -356,6 +380,14 @@ end
 
 function ns.StartOnline()
     waitUntil = GetTime() + 15 -- let the login settle
+    local s = Store()
+    if s then
+        if type(s.run) == "table" and time() - s.run.at <= HELD_UP then run = s.run else s.run = nil end
+        for i, g in ipairs(s.groups) do
+            -- what was left to try is not saved: look afresh
+            if not g.ready then StartOver(i, g) end
+        end
+    end
     C_Timer.NewTicker(1, Tick)
     WorldFrame:HookScript("OnMouseDown", ns.OnlineClick)
 end
@@ -387,13 +419,21 @@ local function BusyText(pct)
     return TAN .. "as usual|r"
 end
 
+-- Counts so far, by the group that has the most.
+local function Counts(s)
+    local most = 0
+    for _, g in ipairs(s.groups) do most = math.max(most, #g.hist) end
+    return most
+end
+
 -- For the widget's header, or nil when there is nothing recent to say.
 function ns.OnlineHeadline()
     if not ns.Get("showOnline") then return nil end
     local s = Store()
     if not s then return nil end
-    if s.runs <= NEED then return GREY .. "learning " .. s.runs .. "/" .. NEED .. "|r" end
-    if time() - s.ts > 3600 then return nil end
+    local counts = Counts(s)
+    if counts <= NEED then return GREY .. "learning " .. counts .. "/" .. NEED .. "|r" end
+    if not s.ts or time() - s.ts > 3600 then return nil end
     local pct = Busy(s, 1, 60)
     return pct and BusyText(pct)
 end
@@ -437,8 +477,9 @@ function ns.OnlineTooltip(tip)
     local s = Store()
     if not s then return end
     tip:AddLine(" ")
-    if s.runs <= NEED then
-        tip:AddDoubleLine("Players online", "learning, " .. s.runs .. " of " .. NEED .. " counts", 1, 0.82, 0, 1, 1, 1)
+    local counts = Counts(s)
+    if counts <= NEED then
+        tip:AddDoubleLine("Players online", "learning, " .. counts .. " of " .. NEED .. " counts", 1, 0.82, 0, 1, 1, 1)
         tip:AddLine("Follows a few small groups of players to tell how busy it is compared with your earlier counts.",
             0.7, 0.7, 0.7, true)
     else
