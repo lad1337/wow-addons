@@ -412,10 +412,25 @@ local function Finish(q)
     if q.hushed then C_Timer.After(0, Unhush) end
 end
 
+-- Another /who (an addon's, or typed) went out just before ours: the game takes
+-- only one every few seconds, and the answer we got may be the other's. Ask once
+-- more a little later. Returns true when that is going to happen.
+local SendOwn
+local function AskAgain(q)
+    if q.mode ~= "own" or q.again or not gameWhoTime or gameWhoTime == q.gameWho
+        or q.sentAt - gameWhoTime > 6 then return false end
+    q.again, q.waiting = true, true
+    if q.timer then q.timer:Cancel() end
+    C_Timer.After(5.5, function()
+        if question == q then SendOwn(q) end
+    end)
+    return true
+end
+
 local function StartTimer(q)
     if q.timer then q.timer:Cancel() end
     q.timer = C_Timer.NewTimer(ANSWER_SECONDS, function()
-        if question == q then
+        if question == q and not AskAgain(q) then
             ShowNotFound(q.name, "No answer from /who.")
             Finish(q)
         end
@@ -423,9 +438,10 @@ local function StartTimer(q)
 end
 
 -- Ask with `/who "Name"`, answer to the UI (WHO_LIST_UPDATE)
-local function SendOwn(q)
+function SendOwn(q)
     q.mode = "own"
     q.hushed = true
+    q.sentAt, q.waiting = GetTime(), false
     Hush()
     pcall(C_FriendList.SetWhoToUi, true)
     ownSending = true
@@ -450,6 +466,7 @@ local function Ask(name, gameSent)
     ShowLooking(short)
     if gameSent then
         q.mode = "game"
+        q.gameWho = gameWhoTime -- the click's own /who
         StartTimer(q)
     else
         SendOwn(q)
@@ -480,6 +497,7 @@ local function Resolve(q, fromList)
             SendOwn(q)
             return
         end
+        if q.waiting or AskAgain(q) then return end
         ShowNotFound(q.name)
         Finish(q)
     end
