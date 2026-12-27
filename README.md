@@ -79,7 +79,7 @@ Leatrix Plus).<br>
 <b>Auction Pulse</b> · <code>AuctionPulse</code><br>
 A small widget, styled like the quest tracker, with your auctions and how they're doing in the market,
 as a small table in foldable sections (undercut, no new prices, lowest price, expired): your price, its
-percent of market value, the price that undercut you or "lowest", time left, and how many of the item are for sale on the auction house (when undercut also how many of those are cheaper than yours, <code>12/76</code>). The header shows about how many players of your faction are online (estimated from 20 small /who searches – every fifth level, level 60 by class – every 20 minutes, sent along with your clicks if the game asks for that), its tooltip the level ranges and how that compares with usual. Below: sold auctions waiting for mail (with countdown)
+percent of market value, the price that undercut you or "lowest", time left, and how many of the item are for sale on the auction house (when undercut also how many of those are cheaper than yours, <code>12/76</code>). The header shows how busy it is online compared with usual ("busy +30%"), its tooltip the same per level range: /who stops at 50, so instead of a total it follows ten small groups of your faction (such as one class and race at one level) with /who searches every 20 minutes, sent along with your clicks. Below: sold auctions waiting for mail (with countdown)
 and in your mailbox, plus sold today and the total in the mail. Runs on Advanced Market
 Tool's prices – your scans plus the ones other players share on its hidden channel – so it stays current
 away from the auction house. Click an item to open it in Advanced Market Tool.<br>

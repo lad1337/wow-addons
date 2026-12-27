@@ -25,7 +25,7 @@ ns.DEFAULTS = {
     hideEmpty = true,   -- hide while you have no auctions and no sold money on the way
     hideCombat = true,  -- hide in combat
     showSold = true,    -- list sold auctions with the mail countdown
-    showOnline = true,  -- players online in the header (Online.lua)
+    showOnline = true,  -- how busy it is online, in the header (Online.lua)
     scale = 1,
     maxRows = 12,       -- items listed (auctions and sales)
 }
@@ -778,9 +778,9 @@ function ns.Refresh()
     else
         s = ""
     end
-    local online, more = ns.OnlineTotal()
+    local online = ns.OnlineHeadline()
     if online then
-        s = TAN .. ns.OnlineText(online, more) .. " online|r" .. (s ~= "" and (GREY .. " · |r" .. s) or "")
+        s = online .. (s ~= "" and (GREY .. " · |r" .. s) or "")
     end
     statusText:SetText(s)
     SetChevron(chevron, not db.collapsed)

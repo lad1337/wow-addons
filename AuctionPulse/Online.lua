@@ -1,117 +1,99 @@
--- Auction Pulse: about how many players of your faction are online, by level.
+-- Auction Pulse: how busy it is online, compared with usual.
 --
 -- There is no online count for addons, and a /who answers with 50 players at
--- most (its "total" stops there too). So small searches are used as samples:
--- every fifth level, the levels between filled in from their neighbours, and
--- level 60 class by class. The estimate goes in the widget's header, the level
--- ranges in its tooltip, as the samples come in.
+-- most (its "total" stops there too); a whole level, or a class at level 60,
+-- is always more than that. So no total: a few small groups are followed
+-- instead, such as the level 24 troll mages. Each count asks for the same
+-- groups, and what they come to is compared with the earlier counts.
 --
--- The first search goes out by itself. If it isn't answered, the game wants a
--- /who to come from a click: from then on (this session) a due search goes out
--- with your next click in the world or on the widget's header.
+-- The groups are found once, by asking for a level and narrowing it down (by
+-- class, race, then zone, picked from the players in the answer) until it is
+-- well under 50, and are then kept.
 --
--- The game takes only one /who every few seconds and its answers don't say who
--- asked, so we stay out of the way of any other /who (typed, or WhoTip's and
--- other addons' lookups): ours waits, and is given up when another goes out.
+-- The game takes a /who only from a click, so a due search goes out with your
+-- next click in the world or on the widget's header. It also takes only one
+-- every few seconds and its answers don't say who asked, so we stay out of the
+-- way of any other /who (typed, or WhoTip's and other addons' lookups): ours
+-- waits, and is given up when another goes out.
 
 local ADDON_NAME, ns = ...
 
 local EVENT = "WHO_LIST_UPDATE"
 local EVERY = 20 * 60        -- between two counts
 local HELD_UP = 20 * 60      -- a count that takes longer is started over
-local MOST = 50              -- the game never answers with more
 local GAP, GAP_OTHER = 6, 12 -- after our own last /who, after anyone else's
 local ANSWER = 8             -- how long an answer is waited for
 local RETRY = 2 * 60         -- after a count that got no answers
-local KEEP, KEEP_DAYS = 300, 14 -- earlier counts kept, for "usual"
-local TOP = 60
-local RANGES = { { 1, 19 }, { 20, 39 }, { 40, 59 }, { TOP, TOP } } -- as shown
-
--- The searches of one count, in order
-local SAMPLES = {}
-for level = 5, TOP - 5, 5 do SAMPLES[#SAMPLES + 1] = { level = level } end
-for _, class in ipairs({ "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }) do
-    SAMPLES[#SAMPLES + 1] = { level = TOP, class = class }
-end
+local KEEP, KEEP_DAYS = 100, 14 -- earlier counts kept per group
+local NEED = 5               -- earlier counts needed to know what is usual
+local MOST = 50              -- the game never answers with more
+local ROOM, FEW = 30, 5      -- a new group has at most / at least this many
+local TRIES = 15             -- searches for one group before it is left for later
+local LEVELS = { 8, 16, 24, 32, 40, 48, 56, 60, 60, 60 } -- a group at each
+local BANDS = { { 1, 29 }, { 30, 59 }, { 60, 60 } }      -- as shown
 
 local function Readable(v)
     if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
     return v
 end
+local function Text(v)
+    v = Readable(v)
+    return type(v) == "string" and v ~= "" and v or nil
+end
 
--- Saved per realm and faction: { v, ts, total, more, by = { per range },
--- byMore = { per range }, hist = { { ts, total } }, log }
-local VERSION = 2 -- 1 added up searches that were cut off at 50
+-- Saved per realm and faction: { v, ts, runs, log, groups = { per LEVELS:
+-- { level, class, race, zone, ready, hist = { { ts, n }, newest first } } } }
+local VERSION = 3
 local function Store()
     if not AuctionPulseDB then return nil end
     AuctionPulseDB.online = AuctionPulseDB.online or {}
     local key = (GetRealmName() or "?") .. "-" .. (UnitFactionGroup("player") or "?")
     local s = AuctionPulseDB.online[key]
     if not s or s.v ~= VERSION then
-        s = { v = VERSION, hist = {} }
+        s = { v = VERSION, runs = 0, groups = {}, log = {} }
+        for i, level in ipairs(LEVELS) do s.groups[i] = { level = level, hist = {} } end
         AuctionPulseDB.online[key] = s
     end
     return s
 end
 
--- What the samples so far (numbers in SAMPLES order, false: no answer) come to:
--- total, may there be more, the same per range (nil: not reached yet).
-local function Estimate(samples)
-    local known, byMore, top, reached = {}, {}, nil, 0
-    for i, n in ipairs(samples) do
-        local sample = SAMPLES[i]
-        if sample.class then
-            top = (top or 0) + (n or 0)
-        else
-            reached = sample.level
-            if n then known[#known + 1] = { sample.level, n } end
-        end
-        if n and n >= MOST then
-            for r, range in ipairs(RANGES) do
-                if sample.level >= range[1] and sample.level <= range[2] then byMore[r] = true end
-            end
-        end
-    end
-    if reached == TOP - 5 then reached = TOP - 1 end -- the last ones like level 55
+-- What happened last, for /apulse online (saved, to be read after a /reload).
+local function Note(text)
+    local s = Store()
+    if not s then return end
+    table.insert(s.log, 1, date("%H:%M:%S ") .. text)
+    s.log[31] = nil
+end
 
-    local function at(level)
-        local before
-        for _, k in ipairs(known) do
-            if k[1] >= level then
-                if not before then return k[2] end
-                return before[2] + (k[2] - before[2]) * (level - before[1]) / (k[1] - before[1])
-            end
-            before = k
-        end
-        return before and before[2] or 0
-    end
+local function ClassName(file)
+    return LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[file] or file
+end
 
-    local by, total = {}, 0
-    for r, range in ipairs(RANGES) do
-        local n
-        if range[1] == TOP then
-            n = top
-        elseif reached >= range[1] then
-            n = 0
-            for level = range[1], math.min(range[2], reached) do n = n + at(level) end
-        end
-        if n then
-            by[r] = math.floor(n + 0.5)
-            total = total + by[r]
-        end
-    end
-    return total, next(byMore) ~= nil, by, byMore
+-- The /who for a group, and its name in words
+local function Query(g)
+    local q = g.level .. "-" .. g.level
+    if g.class then q = q .. ' c-"' .. ClassName(g.class) .. '"' end
+    if g.race then q = q .. ' r-"' .. g.race .. '"' end
+    if g.zone then q = q .. ' z-"' .. g.zone .. '"' end
+    return q
+end
+local function Label(g)
+    local t = "level " .. g.level
+    if g.race then t = t .. " " .. g.race end
+    if g.class then t = t .. " " .. ClassName(g.class) end
+    if g.zone then t = t .. " in " .. g.zone end
+    return t
 end
 
 ---------------------------------------------------------------------------
 -- Asking
 ---------------------------------------------------------------------------
-local pending            -- the question out: { sample, at, clicked }
-local counts, countsAt   -- the running count: numbers per sample, when it began
+local pending            -- the question out: { group, at }
+local run                -- the running count: { i = group asked now, tries, values, at }
+local choices = {}       -- per group: { attr, values } still to pick from
 local misses = 0         -- questions in a row without an answer
 local waitUntil = 0      -- GetTime() before which nothing is asked
 local lastOurs, lastOther = -100, -100 -- GetTime() of the last /who
-local needClick = false  -- a search of ours without a click went unanswered
 local ours = false       -- our own call is running (for the hooks)
 local otherUiAt          -- GetTime() someone else last set where answers go
 local hushed             -- Blizzard's Who list while its event is taken away
@@ -158,75 +140,174 @@ hooksecurefunc(C_FriendList, "SendWho", function()
     end
 end)
 
--- What happened last, for /apulse online (saved, to be read after a /reload).
-local function Note(text)
-    local s = Store()
-    if not s then return end
-    s.log = s.log or {}
-    table.insert(s.log, 1, date("%H:%M:%S ") .. text)
-    s.log[9] = nil
-end
-
-local function Label(sample)
-    return "level " .. sample.level
-        .. (sample.class and (" " .. (LOCALIZED_CLASS_NAMES_MALE[sample.class] or sample.class)) or "")
-end
-
-local function Ask(sample, clicked)
-    pending = { sample = sample, at = GetTime(), clicked = clicked }
-    local query = sample.level .. "-" .. sample.level
-    if sample.class then
-        query = query .. (' c-"%s"'):format(LOCALIZED_CLASS_NAMES_MALE[sample.class] or sample.class)
-    end
+local function Ask(g)
+    pending = { group = g, at = GetTime() }
     Hush()
     ToUi(true)
     ours = true
-    local ok, err = pcall(C_FriendList.SendWho, query,
+    local ok, err = pcall(C_FriendList.SendWho, Query(g),
         Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Social or 1)
     ours = false
     lastOurs = GetTime()
-    Note("asked " .. query .. (clicked and " (click)" or " (by itself)")
-        .. (ok and "" or ": " .. tostring(err)))
+    if not ok then Note("can't ask " .. Query(g) .. ": " .. tostring(err)) end
+end
+
+---------------------------------------------------------------------------
+-- Finding the groups
+---------------------------------------------------------------------------
+local ATTRS = { { "class", "filename" }, { "race", "raceStr" }, { "zone", "area" } }
+
+-- Narrow the group down by a value it wasn't tried with yet. By chance, so
+-- common ones come up more often. False: none left.
+local function Pick(i, g)
+    local c = choices[i]
+    if not c or #c.values == 0 then return false end
+    local value = c.values[math.random(#c.values)]
+    for k = #c.values, 1, -1 do
+        if c.values[k] == value then table.remove(c.values, k) end
+    end
+    g[c.attr] = value
+    return true
+end
+
+-- The group is too big: what its players could be told apart by next.
+local function Narrow(i, g, rows)
+    for _, attr in ipairs(ATTRS) do
+        local key, field = attr[1], attr[2]
+        if not g[key] then
+            local taken = {}
+            if key == "class" then -- groups of the same level each get their own
+                for _, other in ipairs(Store().groups) do
+                    if other ~= g and other.level == g.level and other.class then taken[other.class] = true end
+                end
+            end
+            local values = {}
+            for _, row in ipairs(rows) do
+                local v = Text(row[field])
+                if v and not v:find('"', 1, true) and not taken[v] then values[#values + 1] = v end
+            end
+            choices[i] = { attr = key, values = values }
+            if Pick(i, g) then return true end
+        end
+    end
+    return Pick(i, g)
+end
+
+local function StartOver(i, g)
+    g.class, g.race, g.zone, g.ready, g.full = nil, nil, nil, nil, nil
+    g.hist = {}
+    choices[i] = nil
+end
+
+---------------------------------------------------------------------------
+-- Counting
+---------------------------------------------------------------------------
+local function Usual(g) -- average of the counts before the last; how many
+    local sum, n = 0, #g.hist - 1
+    for i = 2, #g.hist do sum = sum + g.hist[i][2] end
+    return n > 0 and sum / n or 0, math.max(n, 0)
 end
 
 local function Done()
-    local s = Store()
-    if not s then return end
-    local t = time()
-    local total, more, by, byMore = Estimate(counts)
-    s.ts, s.total, s.more, s.by, s.byMore = t, total, more, by, byMore
-    table.insert(s.hist, 1, { t, total })
-    for i = #s.hist, 1, -1 do
-        if i > KEEP or s.hist[i][1] < t - KEEP_DAYS * 86400 then table.remove(s.hist, i) end
+    local s, t = Store(), time()
+    local values = run.values
+    run = nil
+    local any = false
+    for i, g in ipairs(s.groups) do
+        local n = values[i]
+        if n then
+            any = true
+            table.insert(g.hist, 1, { t, n })
+            for k = #g.hist, 1, -1 do
+                if k > KEEP or g.hist[k][1] < t - KEEP_DAYS * 86400 then table.remove(g.hist, k) end
+            end
+            local usual, counts = Usual(g)
+            if n >= MOST then
+                -- full: can't show more. Twice in a row: it needs narrowing down.
+                g.full = (g.full or 0) + 1
+                if g.full >= 2 then g.ready, g.full, g.hist = nil, nil, {} end
+            else
+                g.full = nil
+                if counts >= 8 and usual < 2 then StartOver(i, g) end -- died out
+            end
+        end
     end
-    counts = nil
+    if any then
+        s.ts, s.runs = t, s.runs + 1
+    else
+        waitUntil = GetTime() + RETRY
+    end
     ns.MarkDirty()
+end
+
+local function NextGroup(value)
+    run.values[run.i] = value
+    run.i, run.tries = run.i + 1, 0
+    if run.i > #LEVELS then Done() end
+end
+
+-- An answer for the group asked: n players, rows as the game gave them.
+-- rows nil: there was no answer, twice.
+local function Answer(n, rows)
+    local i = run.i
+    local g = Store().groups[i]
+    if g.ready then
+        NextGroup(n)
+        return
+    end
+    run.tries = run.tries + 1
+    if run.tries >= TRIES then
+        Note("no good group at level " .. g.level .. " for now")
+        StartOver(i, g)
+        NextGroup(false)
+        return
+    end
+    if n > ROOM then
+        if rows and Narrow(i, g, rows) then return end
+        if n >= MOST then
+            StartOver(i, g) -- nothing left to narrow it by: another way down
+            return
+        end
+    elseif n < FEW then
+        if Pick(i, g) then return end
+        if not rows then -- silence, and nothing else to try: not a group
+            StartOver(i, g)
+            NextGroup(false)
+            return
+        end
+    end
+    g.ready = true
+    choices[i] = nil
+    Note("group: " .. Label(g) .. " (" .. n .. ")")
+    NextGroup(n)
 end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent(EVENT)
 events:SetScript("OnEvent", function()
     local q = pending
-    if not q then return end
+    if not q or not run then return end
+    local g = q.group
     local ok, n, total = pcall(C_FriendList.GetNumWhoResults)
     n, total = ok and Readable(n), ok and Readable(total)
     if type(n) ~= "number" then Note("answer can't be read") return end
-    -- the answer to another question has players of another level or class
-    for i = 1, math.min(n, 50) do
+    local rows = {}
+    for i = 1, math.min(n, MOST) do
         local okInfo, info = pcall(C_FriendList.GetWhoInfo, i)
         info = okInfo and type(info) == "table" and info or {}
-        local level, class = Readable(info.level), Readable(info.filename)
-        if (type(level) == "number" and level > 0 and level ~= q.sample.level)
-            or (q.sample.class and type(class) == "string" and class ~= "" and class:upper() ~= q.sample.class) then
-            Note("answer has level " .. tostring(level) .. " " .. tostring(class) .. ", asked " .. Label(q.sample))
+        -- the answer to another question has players of another level or class
+        local level, class = Readable(info.level), Text(info.filename)
+        if (type(level) == "number" and level > 0 and level ~= g.level)
+            or (g.class and class and class ~= g.class) then
+            Note("answer has level " .. tostring(level) .. " " .. tostring(class) .. ", asked " .. Query(g))
             return
         end
+        rows[#rows + 1] = info
     end
     pending, misses = nil, 0
-    if not counts then counts, countsAt = {}, GetTime() end
-    counts[#counts + 1] = math.max(n, type(total) == "number" and total or 0)
-    Note(Label(q.sample) .. ": " .. n .. " rows, total " .. tostring(total))
-    if #counts == #SAMPLES then Done() end
+    n = math.max(n, type(total) == "number" and total or 0)
+    Note(Query(g) .. ": " .. n)
+    Answer(n, rows)
     ns.MarkDirty()
     -- a frame later, so the Who list doesn't get this very answer
     C_Timer.After(0, function() if not pending then Release() end end)
@@ -244,43 +325,33 @@ local function Due()
     if list and list:IsVisible() then return false end -- you're using it
     local s = Store()
     if not s then return false end
-    if counts and t - countsAt > HELD_UP then counts = nil end -- held up too long (combat)
-    return counts ~= nil or not s.ts or time() - s.ts >= EVERY
-end
-
-local function Next(clicked)
-    Ask(SAMPLES[counts and #counts + 1 or 1], clicked)
+    if run and t - run.at > HELD_UP then run = nil end -- held up too long (combat)
+    return run ~= nil or not s.ts or time() - s.ts >= EVERY
 end
 
 -- From a click of yours (the world, the header): the game takes a /who then.
 function ns.OnlineClick()
-    if needClick and Due() then Next(true) end
+    if not Due() then return end
+    if not run then run = { i = 1, tries = 0, values = {}, at = GetTime() } end
+    Ask(Store().groups[run.i])
 end
 
 local function Tick()
-    local t = GetTime()
     if ns.UpdateHeaderTooltip then ns.UpdateHeaderTooltip() end
-    if pending then
-        if t - pending.at < ANSWER then return end
-        local clicked = pending.clicked
-        pending = nil
-        Release()
-        if not clicked then
-            needClick = true
-            return
-        end
-        misses = misses + 1
-        if misses == 2 and counts then
-            -- this one stays unanswered: go on without it
-            counts[#counts + 1] = false
-            Note("no answer for " .. Label(SAMPLES[#counts]))
-            if #counts == #SAMPLES then misses = 0 Done() end
-        elseif misses >= 4 or not counts and misses >= 2 then
-            counts, misses, waitUntil = nil, 0, t + RETRY
-        end
-        return
+    if not pending or GetTime() - pending.at < ANSWER then return end
+    local g = pending.group
+    pending = nil
+    Release()
+    misses = misses + 1
+    if misses >= 4 then
+        Note("no answers, trying again later")
+        run, misses, waitUntil = nil, 0, GetTime() + RETRY
+    elseif misses == 2 and run then
+        -- the game may stay silent when nobody matches
+        Note(Query(g) .. ": no answer")
+        Answer(0, nil)
+        ns.MarkDirty()
     end
-    if not needClick and Due() then Next(false) end
 end
 
 function ns.StartOnline()
@@ -292,85 +363,96 @@ end
 ---------------------------------------------------------------------------
 -- Showing
 ---------------------------------------------------------------------------
--- The number for the header, or nil when there is none from the last hour.
--- Second value: there are more (still counting, or a sample was full).
--- Third value: true while it is only the samples taken so far.
-function ns.OnlineTotal()
+local GREY, TAN, GREEN, RED = "|cffa8a8a8", "|cffd9cfa8", "|cff7de07d", "|cffff4d40"
+
+-- The last count against the usual one in percent, for the groups of these
+-- levels. Nil while there are too few earlier counts.
+local function Busy(s, lo, hi)
+    if not s.ts then return nil end
+    local now, usual = 0, 0
+    for _, g in ipairs(s.groups) do
+        local last = g.hist[1]
+        if last and last[1] == s.ts and g.level >= lo and g.level <= hi then
+            local average, counts = Usual(g)
+            if counts >= NEED then now, usual = now + last[2], usual + average end
+        end
+    end
+    if usual <= 0 then return nil end
+    return math.floor((now / usual - 1) * 100 + 0.5)
+end
+
+local function BusyText(pct)
+    if pct >= 10 then return GREEN .. "busy +" .. pct .. "%|r" end
+    if pct <= -10 then return RED .. "quiet " .. pct .. "%|r" end
+    return TAN .. "as usual|r"
+end
+
+-- For the widget's header, or nil when there is nothing recent to say.
+function ns.OnlineHeadline()
     if not ns.Get("showOnline") then return nil end
     local s = Store()
-    if s and s.total and time() - s.ts <= 3600 then return s.total, s.more, false end
-    if not counts then return nil end
-    return (Estimate(counts)), true, true
+    if not s then return nil end
+    if s.runs <= NEED then return GREY .. "learning " .. s.runs .. "/" .. NEED .. "|r" end
+    if time() - s.ts > 3600 then return nil end
+    local pct = Busy(s, 1, 60)
+    return pct and BusyText(pct)
 end
 
--- An estimate shows two digits: "~1,900", "~340+"
-function ns.OnlineText(n, more)
-    local step = 1
-    while n / step >= 100 do step = step * 10 end
-    n = math.floor(n / step + 0.5) * step
-    return "~" .. BreakUpLargeNumbers(n) .. (more and "+" or "")
-end
-
--- What the counter is doing, in words.
+-- What the counter is doing, in words. Nil: up to date.
 local function Doing()
-    if pending then return "searching " .. Label(pending.sample) .. "..." end
+    if pending then return "searching..." end
     local s, t = Store(), GetTime()
-    if not counts and s and s.ts and time() - s.ts < EVERY then return nil end
+    if not run and s.ts and time() - s.ts < EVERY then return nil end
     if t < waitUntil then return "starts in " .. math.ceil(waitUntil - t) .. "s" end
     local left = math.max(GAP - (t - lastOurs), GAP_OTHER - (t - lastOther))
     if left > 0 then return "next search in " .. math.ceil(left) .. "s" end
-    if needClick then return "next search with your next click in the world" end
-    return "waiting"
+    return "next search with your next click"
+end
+
+local function Progress()
+    return run and ("group " .. run.i .. " of " .. #LEVELS .. ", ") or ""
 end
 
 function ns.OnlineStatus()
     local s = Store()
-    ns.Print("online count: " .. (counts and #counts or 0) .. " of " .. #SAMPLES .. " samples; " .. (Doing() or "up to date")
-        .. "; needs clicks: " .. (needClick and "yes" or "no") .. "; last: " .. (s and s.log and s.log[1] or "nothing yet"))
+    if not s then return end
+    ns.Print("busy meter: " .. s.runs .. " counts; " .. Progress() .. (Doing() or "up to date")
+        .. "; last: " .. (s.log[1] or "nothing yet"))
+    for _, g in ipairs(s.groups) do
+        local average, counts = Usual(g)
+        ns.Print((g.ready and Label(g) or ("level " .. g.level .. " (still looking)"))
+            .. (g.hist[1] and (": " .. g.hist[1][2]) or "")
+            .. (counts > 0 and string.format(", usually %.1f", average) or ""))
+    end
 end
 
 local function Ago(ts)
     local min = math.floor((time() - ts) / 60)
-    return min < 1 and "just now" or (min .. "m ago")
+    if min < 1 then return "just now" end
+    return min < 60 and (min .. "m ago") or (math.floor(min / 60) .. "h ago")
 end
 
 function ns.OnlineTooltip(tip)
     if not ns.Get("showOnline") then return end
-    local total, more, partial = ns.OnlineTotal()
-    local s, doing = Store(), Doing()
+    local s = Store()
+    if not s then return end
     tip:AddLine(" ")
-    if not total then
-        tip:AddLine("Players online: " .. (doing or "counting..."), 0.7, 0.7, 0.7)
-        return
-    end
-    tip:AddDoubleLine((UnitFactionGroup("player") and select(2, UnitFactionGroup("player")) or "Players") .. " online",
-        ns.OnlineText(total, more), 1, 0.82, 0, 1, 1, 1)
-    local by, byMore = s.by, s.byMore
-    if partial then by, byMore = select(3, Estimate(counts)) end
-    for i, range in ipairs(RANGES) do
-        local n = by and by[i]
-        local text = n and ns.OnlineText(n, byMore and byMore[i])
-        local label = range[1] == range[2] and ("Level " .. range[1]) or ("Level " .. range[1] .. " - " .. range[2])
-        if partial then
-            tip:AddDoubleLine(label, text or "|cffa8a8a8...|r", 1, 1, 1, 1, 1, 1)
-        elseif n then
-            local pct = total > 0 and math.floor(n / total * 100 + 0.5) or 0
-            tip:AddDoubleLine(label, text .. "  |cffa8a8a8" .. pct .. "%|r", 1, 1, 1, 1, 1, 1)
+    if s.runs <= NEED then
+        tip:AddDoubleLine("Players online", "learning, " .. s.runs .. " of " .. NEED .. " counts", 1, 0.82, 0, 1, 1, 1)
+        tip:AddLine("Follows a few small groups of players to tell how busy it is compared with your earlier counts.",
+            0.7, 0.7, 0.7, true)
+    else
+        local pct = Busy(s, 1, 60)
+        tip:AddDoubleLine("Players online", pct and BusyText(pct) or (GREY .. "--|r"), 1, 0.82, 0, 1, 1, 1)
+        for _, band in ipairs(BANDS) do
+            local p = Busy(s, band[1], band[2])
+            if p then
+                tip:AddDoubleLine(band[1] == band[2] and ("Level " .. band[1]) or ("Level " .. band[1] .. " - " .. band[2]),
+                    BusyText(p), 1, 1, 1, 1, 1, 1)
+            end
         end
     end
-    if partial then
-        tip:AddDoubleLine("Sampled " .. #counts .. " of " .. #SAMPLES, doing or "", 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
-        return
-    end
-    -- against the average of the earlier counts, once there are a few
-    local sum, n = 0, 0
-    for i = 2, #s.hist do sum, n = sum + s.hist[i][2], n + 1 end
-    if n >= 5 and sum > 0 then
-        local usual = sum / n
-        local pct = math.floor((total / usual - 1) * 100 + 0.5)
-        tip:AddDoubleLine("Usual when you play", ns.OnlineText(usual) .. "  "
-            .. (pct >= 0 and "|cff7de07d+" or "|cffff4d40") .. pct .. "%|r", 1, 1, 1, 1, 1, 1)
-    end
-    tip:AddDoubleLine("Counted", Ago(s.ts), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
-    if doing then tip:AddDoubleLine("New count", doing, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7) end
+    if s.ts then tip:AddDoubleLine("Last count", Ago(s.ts), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7) end
+    local doing = Doing()
+    if doing then tip:AddDoubleLine("Counting", Progress() .. doing, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7) end
 end
