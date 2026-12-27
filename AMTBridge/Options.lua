@@ -81,19 +81,23 @@ local function CreatePanel()
         function() return ns.Get("feedReal") end, function(v) ns.Set("feedReal", v) end)
 
     y = y - 40
-    Label(x, y, "Crafter's Journal", "GameFontNormal")
+    Label(x, y, "Shopping list", "GameFontNormal")
     y = y - 20
     Check(y, "ListSync", "Put Crafter's Journal's shopping list on Advanced Market Tool's Shopping List",
         "What Crafter's Journal still needs from the auction house, kept up to date as you buy. Your own items on that list stay. Amounts you raise, lower or remove by hand stay that way until Crafter's Journal no longer needs the item (/amtbridge list reset puts them back).\n\nTurned off: its items are taken off the list again.",
         function() return ns.Get("listSync") end, function(v) ns.Set("listSync", v) end)
+
+    y = y - 26
+    Check(y, "RecipeHelp", "Profession window: show bag and bank amounts, and a button that adds missing reagents to the list",
+        "Under each reagent: how many are in your bags, your bank and (bought in Advanced Market Tool) the mail. The button puts what is still missing for the recipe on Advanced Market Tool's Shopping List.",
+        function() return ns.Get("recipeHelp") end, function(v) ns.Set("recipeHelp", v) end)
 
     y = y - 44
     Label(x, y, "Advanced Market Tool is your auction tool; Forever Portfolio reads its prices through this bridge.\n\n"
         .. "Recommended: turn Auctionator off in the AddOns list. Advanced Market Tool then answers for it\n"
         .. "(its setting \"Prices for other addons\" must be on), and this bridge adds the price history and\n"
         .. "scan events Forever Portfolio also needs. In Forever Portfolio, Settings > Prices: Auctionator.\n\n"
-        .. "With Auctionator on, both keep their own scans and this bridge adds AMT's prices to Auctionator's.\n\n"
-        .. "/amtbridge shows the status · /amtbridge sync · /amtbridge options", "GameFontHighlightSmall")
+        .. "With Auctionator on, both keep their own scans and this bridge adds AMT's prices to Auctionator's.", "GameFontHighlightSmall")
 
     panel:SetScript("OnShow", function()
         for _, refresh in ipairs(refreshers) do refresh() end

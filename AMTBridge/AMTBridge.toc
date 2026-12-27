@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: AMT Bridge
-## Notes: Hands Advanced Market Tool's prices and price history to addons that read Auctionator's data (Forever Portfolio): works with Auctionator turned off, or fills Auctionator's database while it's on. Also puts Crafter's Journal's shopping list on AMT's Shopping List. /amtbridge
-## Version: 1.1
+## Notes: Hands Advanced Market Tool's prices and price history to addons that read Auctionator's data (Forever Portfolio): works with Auctionator turned off, or fills Auctionator's database while it's on. Also puts Crafter's Journal's shopping list on AMT's Shopping List. In the profession window: what you have in bags and bank, and a button that puts missing reagents on that list. /amtbridge
+## Version: 1.2
 ## IconTexture: Interface\AddOns\AMTBridge\img\icon
 ## OptionalDeps: AdvancedMarketTool, AMTCore
 ## SavedVariables: AMTBridgeDB
@@ -9,4 +9,5 @@
 
 AMTBridge.lua
 List.lua
+Recipe.lua
 Options.lua

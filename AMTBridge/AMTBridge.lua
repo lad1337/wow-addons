@@ -34,6 +34,7 @@ ns.DEFAULTS = {
     notifyShared = false, -- ... and when other players' prices arrive (at most every 15 minutes)
     feedReal = true,      -- Auctionator on: write AMT's prices into its database
     listSync = true,      -- Crafter's Journal's shopping list on AMT's Shopping List (List.lua)
+    recipeHelp = true,    -- bag and bank amounts and the shopping list button in the profession window (Recipe.lua)
 }
 
 local floor, max = math.floor, math.max
@@ -581,6 +582,10 @@ function ns.Set(key, value)
     db[key] = value
     if key == "listSync" then
         ns.ListSync()
+        return
+    end
+    if key == "recipeHelp" then
+        ns.RecipeChanged()
         return
     end
     ns.SettingChanged(key)

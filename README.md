@@ -96,7 +96,8 @@ answers for it and the bridge adds Auctionator's price database (worked out from
 "scan complete" event; Crafter's Journal's Scan button starts AMT's full scan. With Auctionator on, AMT's prices and missing history days are written into
 Auctionator's database. Pick lowest buyout (like Auctionator) or AMT's market value as the price.
 It also puts Crafter's Journal's shopping list on AMT's Shopping List and keeps it up to date as you buy (bags and mail counted,
-merchant materials left out). Your own items there stay; what you change by hand on a synced item sticks until Crafter's Journal no longer needs it.<br>
+merchant materials left out). Your own items there stay; what you change by hand on a synced item sticks until Crafter's Journal no longer needs it.
+In the profession window it shows how many of each reagent are in your bags, bank and mail, and a button adds what the recipe still misses to that list (enchants too).<br>
 <sub>Setup: <code>/amtbridge</code> (status) or Settings → AMT Bridge · <code>/amtbridge sync|list|list reset|debug|options</code> · needs AdvancedMarketTool or AMT Core</sub>
 </td>
 </tr>
