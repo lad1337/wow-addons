@@ -98,13 +98,39 @@ local function PctText(unit, value)
 end
 
 -- How many of the item are for sale on the auction house (yours included),
--- from AMT's last full scan or a price another player shared.
-local function ForSaleText(st)
-    local num = st and st.qty
-    if not num then return GREY .. "--|r" end
-    if num >= 10000 then return TAN .. math.floor(num / 1000) .. "k|r" end
-    if num >= 1000 then return TAN .. string.format("%.1fk", num / 1000) .. "|r" end
-    return TAN .. num .. "|r"
+-- from AMT's last full scan or a price another player shared. When undercut,
+-- how many of them are cheaper than yours comes first: "12/76".
+local function ShortCount(num)
+    if num >= 10000 then return math.floor(num / 1000) .. "k" end
+    if num >= 1000 then return string.format("%.1fk", num / 1000) end
+    return tostring(num)
+end
+local function ForSaleText(g)
+    local num = g.stats and g.stats.qty
+    local total = num and (TAN .. ShortCount(num) .. "|r") or (GREY .. "--|r")
+    if g.state ~= "undercut" or not g.cheaper then return total end
+    return RED .. ShortCount(g.cheaper) .. (g.cheaperMore and "+" or "") .. "|r" .. GREY .. "/|r" .. total
+end
+
+-- How many of the item other sellers list below this auction's price, from the
+-- last seen listings (AMT keeps the ten lowest prices). Nil when no listings
+-- came in since the auction went up, or they show nothing cheaper. Second
+-- value: there may be more, all the kept prices being below yours.
+local function CheaperThan(a, listings, mine)
+    if not a.unit or not listings or (listings.ts or 0) < (a.seen or 0) then return nil end
+    local price = round(a.unit)
+    local count, kept, allBelow = 0, 0, true
+    for _, tier in ipairs(listings.tiers or {}) do
+        local unit = round(tier[1])
+        kept = kept + tier[2]
+        if unit >= price then
+            allBelow = false
+        elseif not mine[unit] then
+            count = count + tier[2]
+        end
+    end
+    if count == 0 then return nil end
+    return count, allBelow and kept < (listings.total or 0)
 end
 
 -- What a sale brings: the auction house's total once it listed the sale; for
@@ -188,6 +214,12 @@ local function Collect()
         g.value = DB:Value(id)
         g.stats = DB:Stats(id)
         g.listings = DB:Listings(id)
+        -- Cheaper ones ahead of your cheapest auction that is undercut.
+        local first
+        for _, a in ipairs(g.auctions) do
+            if g.low and a.unit and g.low < round(a.unit) and (not first or a.unit < first.unit) then first = a end
+        end
+        if first then g.cheaper, g.cheaperMore = CheaperThan(first, g.listings, mineBy[id] or {}) end
         -- Newest price data we have for the item, from anyone.
         local ts = g.stats and g.stats.ts
         if g.listings and g.listings.ts and (not ts or g.listings.ts > ts) then ts = g.listings.ts end
@@ -267,11 +299,11 @@ local FONT = {
     zone = MakeFont("AuctionPulseFontZone", "GameFontNormalSmall"),
 }
 
-local WIDTH, HEADER_H, FOOT_LINE = 330, 24, 13
+local WIDTH, HEADER_H, FOOT_LINE = 352, 24, 13
 local ROW_H = { section = 18, cols = 13, item = 16, note = 15 }
 local INDENT = 18 -- an item's name starts after its icon
 -- The table's columns, right to left: width each
-local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 }, { "AH", 26 } }
+local COLS = { { "Left", 24 }, { "Status", 48 }, { "Mkt", 36 }, { "Yours", 46 }, { "AH", 48 } }
 local COL_GAP = 4
 
 -- The tracker header's band, as One More Quest draws it: darkest in the centre,
@@ -329,6 +361,10 @@ local function GroupTooltip(owner, g)
             GameTooltip:AddDoubleLine("  last known lowest", Full(st.min) .. " " .. GREY .. "(" .. MR.Ago(st.ts) .. ")|r",
                 0.7, 0.7, 0.7, 1, 1, 1)
         end
+    end
+    if g.state == "undercut" and g.cheaper then
+        GameTooltip:AddDoubleLine("Cheaper than yours", RED .. MR.Commas(g.cheaper) .. (g.cheaperMore and "+" or "") .. "|r "
+            .. GREY .. "(" .. MR.Ago(g.listings.ts) .. ")|r", 1, 1, 1, 1, 1, 1)
     end
     GameTooltip:AddDoubleLine("Market value", Full(g.value) .. "  " .. (PctText(g.mine, g.value) or ""), 1, 1, 1, 1, 1, 1)
     if st then
@@ -606,7 +642,7 @@ local function BuildSpecs(groups, waiting, inBox)
         local heads = {}
         for i, col in ipairs(COLS) do heads[i] = GREY .. col[1] .. "|r" end
         specs[1] = { kind = "cols", left = GREY .. "Item|r", cells = heads,
-            tip = "AH: how many of the item are for sale on the auction house, yours included. Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
+            tip = "AH: how many of the item are for sale on the auction house, yours included; when undercut, first how many of them are cheaper than yours (12/76). Yours: your buyout each. Mkt: that as a percent of market value (over 100% sells slower). Status: the cheaper price someone listed since you posted (red), lowest (green), or -- when no prices came in yet. Left: time left." }
     end
     local max = db.maxRows or 12
     local byState = {}
@@ -649,7 +685,7 @@ local function BuildSpecs(groups, waiting, inBox)
                             StatusCell(g),
                             g.state ~= "ended" and (PctText(g.mine, g.value) or (GREY .. "--|r")) or "",
                             Short(g.mine),
-                            g.state ~= "ended" and ForSaleText(g.stats) or "",
+                            g.state ~= "ended" and ForSaleText(g) or "",
                         } }
                     end
                 end
