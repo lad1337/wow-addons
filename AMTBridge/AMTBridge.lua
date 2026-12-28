@@ -20,6 +20,8 @@
 --
 -- Nothing of Auctionator or Advanced Market Tool is changed on disk.
 --
+-- Mail.lua keeps AMT from counting one auction mail once per stack taken.
+--
 -- /amtbridge          status
 -- /amtbridge list     Crafter's Journal's shopping list on AMT's (List.lua)
 -- /amtbridge options  settings page (Options.lua)
