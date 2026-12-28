@@ -1,0 +1,145 @@
+-- Drives the window with pretend clicks and typing.
+return function(t)
+    local ns, MR, check, has = t.ns, t.MR, t.check, t.has
+    local G, E = ns.Groups, ns.Engine
+    local tab = MR.MainFrame.tabs.automations
+    local frame = CreateFrame("Frame", nil, UIParent)
+    tab.build(frame)
+    local host = frame.auto
+    local function type_(box, text)
+        local e = box.edit or box
+        e:SetFocus()
+        e.__text = text
+        e.__s.OnTextChanged(e, true)
+        e:ClearFocus()
+    end
+    local function settle() World.Wait(0.1) end
+    local LINEN, WOOL, SWORD = t.LINEN, t.WOOL, t.SWORD
+
+    t.reset()
+    frame:OnShow()
+    local run = host.views.run
+    has("empty", run.list.empty:GetText(), "No groups yet")
+
+    host:Show("groups")
+    local v = host.views.groups
+    check("nothing picked", v.form:IsShown(), false)
+    v.newBtn:Click() settle()
+    local top = v.state.selected
+    type_(v.nameBox, "Cloth") settle()
+    check("renamed", G:Get(top).name, "Cloth")
+    local items = v.pages.items
+    items.addBox:SetText("Linen Cloth") items.addBtn:Click() settle()
+    check("added", G:Of(LINEN), top)
+    items.addBox:SetText("nonsense") items.addBtn:Click()
+    has("not found", v.message:GetText(), "No saved item")
+    items.addBox:SetText("")
+    World.bags = { { id = WOOL, n = 7 }, { id = LINEN, n = 7 } }
+    items.bagBtn:Click()
+    check("bag list, ungrouped first", items.list.data[1].id, WOOL)
+    items.list.rows[1]:Click() settle()
+    check("from the bags", G:Of(WOOL), top)
+    items.bagBtn:Click() settle()
+    check("listed", #items.list.data, 2)
+    items.list.rows[2].remove:Click() settle()
+    check("taken out", G:Of(WOOL), nil)
+    type_(items.filter, "type: sword") settle()
+    check("filter kept", G:Get(top).filter, "type: sword")
+    check("filter shows its items", items.list.data[2] and items.list.data[2].id, SWORD)
+    has("counted", items.info:GetText(), "takes 1 item")
+    type_(items.filter, "typ: sword") settle()
+    has("filter error", items.info:GetText(), "isn't a filter")
+    type_(items.filter, "") settle()
+
+    -- Rule pages
+    v.tabs.buttons[2]:Click() settle()
+    local post = v.pages.post
+    has("example", post.inputs.normal.out:GetText(), "for Linen Cloth")
+    type_(post.inputs.min, "60% avg7") settle()
+    check("saved", G:Rule(top, "post").min, "60% avg7")
+    has("worked out", post.inputs.min.out:GetText(), "60")
+    type_(post.inputs.min, "60% avg8")
+    has("price error", post.inputs.min.out:GetText(), "avg8")
+    type_(post.inputs.min, "60% avg7")
+    post.inputs.below.buttons[2]:Click() settle()
+    check("choice", G:Rule(top, "post").below, "min")
+    post.inputs.per.edit.__text = "5" post.inputs.per.edit.__focus = true
+    post.inputs.per.edit.__s.OnTextChanged(post.inputs.per.edit, true) post.inputs.per.edit:ClearFocus() settle()
+    check("number", G:Rule(top, "post").per, 5)
+
+    -- Typing, then picking another group: it belongs to the first.
+    v.subBtn:Click() settle()
+    local sub = v.state.selected
+    check("inside", G:Get(sub).parent, top)
+    has("inherits", post.from:GetText(), "Uses the rule of Cloth")
+    check("shown", post.inputs.min.edit:GetText(), "60% avg7")
+    type_(post.inputs.min, "1g") settle()
+    check("inherited isn't edited", G:Rule(top, "post").min, "60% avg7")
+    post.mode.buttons[2]:Click() settle()
+    local e = post.inputs.min.edit
+    e:SetFocus() e.__text = "50% avg7" e.__s.OnTextChanged(e, true)
+    v.tree.rows[1]:Click() settle()
+    check("went to the first group", v.state.selected, top)
+    check("kept for the subgroup", G:Rule(sub, "post").min, "50% avg7")
+    check("not the parent", G:Rule(top, "post").min, "60% avg7")
+    v.tabs.buttons[3]:Click() settle()
+    v.pages.cancel.inputs.higher:Click() settle()
+    check("tick", G:Rule(top, "cancel").higher, true)
+    v.tabs.buttons[4]:Click() settle()
+    has("no buy rule", v.pages.buy.from:GetText(), "No rule")
+    v.pages.buy.mode.buttons[2]:Click() settle()
+    check("buy rule", G:Rule(top, "buy") ~= nil, true)
+    -- Move and delete
+    v:Select(sub)
+    v.moveBtn:Click() v.moveBtn:Click() settle()
+    check("to the top", G:Get(sub).parent, nil)
+    v:Select(sub) v.moveBtn:Click()
+    for _, r in ipairs(v.tree.rows) do if r.item and r.item.id == top then r:Click() break end end
+    check("back in", G:Get(sub).parent, top)
+    v:Select(sub) v.delBtn:Click()
+    check("asks first", G:Get(sub) ~= nil, true)
+    v.delBtn:Click() settle()
+    check("deleted", G:Get(sub), nil)
+    check("parent picked", v.state.selected, top)
+
+    -- A run by the window's button
+    host:Show("run")
+    G:SetMode(top, "buy", "off")
+    World.ah[LINEN] = { { id = 1, u = 95, n = 10 } }
+    settle()
+    run.go:Click() World.Wait(3)
+    run:Button()
+    has("says what", run.go.label:GetText(), "Post Linen Cloth x5")
+    has("status", run.status:GetText(), "1 ready")
+    run.go:Click() World.Wait(1) run.go:Click() World.Wait(2)
+    check("posted all", #World.owned, 2)
+    has("finished", run.status:GetText(), "Finished")
+    host:Show("history") settle()
+    check("history", host.views.history.list.data[1].id, LINEN)
+    -- Leaving one out
+    host:Show("run")
+    World.bags = { { id = LINEN, n = 3 } }
+    run.go:Click() World.Wait(3)
+    run.list.rows[1]:Click("RightButton") World.Wait(2)
+    check("left out", E.state, "done")
+    check("not posted", #World.owned, 2)
+    ns.Set("showSkipped", true) settle()
+    local why
+    for _, r in ipairs(run.list.data) do if r.left then why = r.reason end end
+    has("shown why", why, "left out")
+    -- Every row's tooltip, the help and the settings page
+    for _, f in ipairs(World.frames) do
+        if f.__s.OnEnter then f.__s.OnEnter(f) end
+        if f.__s.OnUpdate and f == run then f.__s.OnUpdate(f, 1) end
+    end
+    ns.category.panel:Show()
+    ns.category.panel:Hide() ns.category.panel:Show()
+    -- Our own window, when AMT's is out of use
+    local was = MR.DefaultAH
+    MR.DefaultAH = { Active = function() return true end }
+    ns.OpenUI("groups")
+    check("own window", AMTAutomationsFrame:IsShown(), true)
+    check("its view", AMTAutomationsFrame.inner.auto.view, "groups")
+    MR.DefaultAH = was
+    SlashCmdList.AMTAUTOMATIONS("help")
+end

@@ -1,0 +1,1019 @@
+-- The Automations tab in Advanced Market Tool's window: Run, Groups, History.
+-- With AMT's "Default Style AH" that window only shows its settings, so the
+-- same views then open in a window of their own.
+local ADDON_NAME, ns = ...
+local MR = ns.MR
+local UI, DB = MR.UI, MR.Database
+local C = UI.C
+local Engine, Groups, Price = ns.Engine, ns.Groups, ns.Price
+
+local KIND = { post = "Post", cancel = "Cancel", buy = "Buy" }
+local BAD = "|cffe5534b"
+local function K() return math.max(1, UI.FontScale()) end
+
+---------------------------------------------------------------------------
+-- Small pieces
+---------------------------------------------------------------------------
+local function label(parent, text, size, color)
+    local t = UI.Text(parent, size or 12, color or C.text2)
+    t:SetText(text or "")
+    return t
+end
+
+local function tip(widget, title, text)
+    widget:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(title)
+        GameTooltip:AddLine(type(text) == "function" and text() or text, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    widget:HookScript("OnLeave", GameTooltip_Hide)
+end
+
+-- Plain box. onCommit(text) on Enter or when it loses focus after typing;
+-- onType(text) while typing.
+local function field(parent, width, onCommit, onType)
+    local holder = UI.Panel(parent, C.panel2)
+    holder:SetSize(width, 24)
+    local e = CreateFrame("EditBox", nil, holder)
+    e:SetPoint("TOPLEFT", 6, 0)
+    e:SetPoint("BOTTOMRIGHT", -6, 0)
+    UI.RegisterFont(e, 12)
+    e:SetTextColor(unpack(C.text))
+    e:SetAutoFocus(false)
+    e:SetMaxLetters(300)
+    for _, key in ipairs({ "OnEnterPressed", "OnEscapePressed", "OnTabPressed" }) do
+        e:SetScript(key, function(self) self:ClearFocus() end)
+    end
+    e:SetScript("OnTextChanged", function(self, user)
+        if user then holder.dirty = true end
+        if onType then onType(self:GetText()) end
+    end)
+    e:SetScript("OnEditFocusLost", function(self)
+        if holder.dirty then
+            holder.dirty = false
+            onCommit(ns.Trim(self:GetText()))
+        end
+    end)
+    holder.edit = e
+    function holder:Set(t)
+        if e:HasFocus() then return end -- being typed in
+        if e:GetText() ~= (t or "") then e:SetText(t or "") e:SetCursorPosition(0) end
+        self.dirty = false
+        if onType then onType(e:GetText()) end
+    end
+    return holder
+end
+
+local function number(parent, width, onCommit)
+    local box = UI.NumberBox(parent, width, function() end)
+    box.edit:HookScript("OnTextChanged", function(_, user) if user then box.dirty = true end end)
+    box.edit:SetScript("OnEditFocusLost", function()
+        if box.dirty then
+            box.dirty = false
+            onCommit(box:GetValue())
+        end
+    end)
+    function box:Set(v)
+        if self.edit:HasFocus() then return end
+        self:SetValue(v or 0)
+        self.dirty = false
+    end
+    return box
+end
+
+-- First press asks, second does it.
+local function confirmButton(parent, text, width, fn)
+    local b = UI.Button(parent, text, width, 24, "ghost")
+    b:SetScript("OnClick", function(self)
+        if self.armed then
+            self.armed = nil
+            self:SetText(text)
+            return fn()
+        end
+        self.armed = true
+        self:SetText("Click to confirm")
+        C_Timer.After(4, function() if self.armed then self.armed = nil self:SetText(text) end end)
+    end)
+    return b
+end
+
+local function coloredName(id)
+    local e = MR.ItemEntry(id)
+    local _, _, _, hex = MR.QualityColor(e.quality)
+    return (hex or "|cffffffff") .. (e.name or ("Item " .. id)) .. "|r", e
+end
+
+local function itemTip(id, row)
+    GameTooltip:SetOwner(row, "ANCHOR_CURSOR_RIGHT", 16, -8)
+    pcall(GameTooltip.SetItemByID, GameTooltip, id)
+end
+
+local function plural(n, one) return MR.Commas(n) .. " " .. one .. (n == 1 and "" or "s") end
+
+local function priceHelp()
+    local t = { "An amount like 12g 50s, or a price from this list, with + - * / and %:\n" }
+    for _, s in ipairs(Price.LIST) do t[#t + 1] = "|cffffd100" .. s[1] .. "|r  " .. s[2] end
+    t[#t + 1] = "\nFunctions: min, max, first (the first one known), avg, round, roundup, rounddown, check, ifgt, ifgte, iflt, iflte, ifeq."
+    t[#t + 1] = "\nExample: max(70% avg7, 120% vendorsell)\nTradeSkillMaster's dbmarket, dbminbuyout, dbrecent, dbhistorical, crafting, vendorsell and avgbuy work too."
+    return table.concat(t, "\n")
+end
+
+local FILTER_HELP = "Items that fit are in this group by themselves. Conditions with commas between, all must hold:\n\n"
+    .. "|cffffd100class:|r trade goods\n|cffffd100type:|r cloth\n|cffffd100name:|r scroll\n|cffffd100craftable|r\n|cffffd100not|r name: scroll\n"
+    .. "|cffffd100quality >= 2|r, |cffffd100reqlevel < 30|r, |cffffd100dbminbuyout < vendorsell|r (any price from the Post page's list)\n\n"
+    .. "Items put in a group by hand stay there, whatever the filters say. Subgroups are asked before their parent."
+
+---------------------------------------------------------------------------
+-- Run
+---------------------------------------------------------------------------
+local STATUS = {
+    wait = { "waiting", C.muted }, check = { "checking price", C.muted }, ready = { "ready", C.accent },
+    busy = { "sent...", C.accent }, confirm = { "confirm", C.accent }, done = { "done", C.good },
+    skip = { "left alone", C.muted }, fail = { "didn't work", { 0.9, 0.33, 0.29, 1 } }, plan = { "would do", C.accent },
+}
+local SHOW_ORDER = { confirm = 1, busy = 1, ready = 2, plan = 2, check = 3, wait = 4, fail = 5, done = 6, skip = 7 }
+local KIND_SORT = { cancel = 1, post = 2, buy = 3 }
+
+local function runView(parent)
+    local view = CreateFrame("Frame", nil, parent)
+    view:SetAllPoints()
+
+    local prev
+    for _, o in ipairs({
+        { "doCancel", "Cancel", "Cancel auctions the cancel rules don't want to keep: undercut ones, or ones that could now ask more." },
+        { "doPost", "Post", "Post what is in your bags, by the post rules." },
+        { "doBuy", "Buy", "Buy what is listed under the buy rules' maximum price." },
+    }) do
+        local c = UI.Check(view, o[2], function() return ns.Get(o[1]) end, function(v) ns.Set(o[1], v) end, o[3])
+        c:SetWidth(84 * K())
+        if prev then c:SetPoint("LEFT", prev, "RIGHT", 4, 0) else c:SetPoint("TOPLEFT", 2, -2) end
+        prev = c
+    end
+    local skipped = UI.Check(view, "Show items left alone", function() return ns.Get("showSkipped") end,
+        function(v) ns.Set("showSkipped", v) end, "Also list the items the rules do nothing with, and why.")
+    skipped:SetWidth(190 * K())
+    skipped:SetPoint("LEFT", prev, "RIGHT", 16, 0)
+
+    local go = UI.Button(view, "Start", 420, 34, "primary")
+    go:SetPoint("TOPLEFT", 0, -32)
+    go:SetScript("OnClick", function() Engine:Go() end)
+    tip(go, "Do next", "Each press does one thing: the game takes one post, cancel or purchase per click or key press.\n\nA key for it: Key Bindings > AMT Automations. Or a macro: /click AMTAutomationsGoButton")
+    local stop = UI.Button(view, "Stop", 80, 34)
+    stop:SetPoint("LEFT", go, "RIGHT", 8, 0)
+    stop:SetScript("OnClick", function() Engine:Stop() end)
+    local preview = UI.Button(view, "Preview", 90, 34)
+    preview:SetPoint("LEFT", stop, "RIGHT", 8, 0)
+    preview:SetScript("OnClick", function() Engine:Preview() end)
+    tip(preview, "Preview", "What the rules would do with the prices you have saved. Works anywhere, does nothing.")
+    view.go, view.stop, view.preview = go, stop, preview
+
+    local status = UI.Text(view, 12, C.text2)
+    status:SetPoint("TOPLEFT", go, "BOTTOMLEFT", 2, -8)
+    status:SetPoint("RIGHT", view, "RIGHT", -4, 0)
+    view.status = status
+
+    local list = UI.List(view, {
+        rowHeight = 28,
+        linkOf = function(r) return r.id end,
+        createRow = function(row)
+            row.icon = UI.Icon(row, 20)
+            row.icon:SetPoint("LEFT", 6, 0)
+            row.state = UI.Text(row, 11, C.muted, "RIGHT")
+            row.state:SetPoint("RIGHT", -8, 0)
+            row.state:SetWidth(96 * K())
+            row.name = UI.Text(row, 12, C.text)
+            row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
+            row.name:SetWidth(210)
+            row.act = UI.Text(row, 12, C.text2)
+            row.act:SetPoint("LEFT", row.name, "RIGHT", 8, 0)
+            row.act:SetWidth(230)
+            row.why = UI.Text(row, 11, C.muted)
+            row.why:SetPoint("LEFT", row.act, "RIGHT", 8, 0)
+            row.why:SetPoint("RIGHT", row.state, "LEFT", -8, 0)
+        end,
+        updateRow = function(row, r)
+            local name, e = coloredName(r.id)
+            row.icon:Set(e.texture or MR.ItemIcon(r.id), e.quality)
+            row.name:SetText(name)
+            local act = KIND[r.kind]
+            if r.qty then act = act .. " " .. MR.Commas(r.qty) end
+            if r.price and r.status ~= "skip" then act = act .. " at " .. MR.Money(r.price, true) end
+            if r.kind == "post" and (r.count or 0) > 1 and r.status ~= "done" then act = act .. " in " .. r.count end
+            row.act:SetText(act)
+            row.why:SetText(r.reason or "")
+            local s = STATUS[r.status]
+            row.state:SetText(s[1])
+            row.state:SetTextColor(unpack(s[2]))
+        end,
+        onClick = function(r, button)
+            if button == "RightButton" then Engine:LeaveOut(r) end
+        end,
+        onEnter = function(r, row)
+            itemTip(r.id, row)
+            local g = Groups:Of(r.id)
+            GameTooltip:AddLine(" ")
+            if g then GameTooltip:AddLine("Group: " .. Groups:Path(g), 0.8, 0.8, 0.8) end
+            if r.reason then GameTooltip:AddLine(r.reason, 1, 1, 1, true) end
+            if Engine:CanLeaveOut(r) then GameTooltip:AddLine("Right-click: leave it out of this run", 0.6, 0.6, 0.6) end
+            GameTooltip:Show()
+        end,
+    })
+    list:SetPoint("TOPLEFT", status, "BOTTOMLEFT", -2, -8)
+    list:SetPoint("BOTTOMRIGHT")
+    list.empty:SetWidth(460)
+    view.list = list
+
+    local function statusText()
+        local c = Engine:Counts()
+        local parts = {}
+        local function add(n, what) if n > 0 then parts[#parts + 1] = MR.Commas(n) .. " " .. what end end
+        if Engine.state == "preview" then
+            if c.plan == 0 then return "Nothing to do with the prices you have saved." end
+            add(c.cancel, "to cancel") add(c.post, "to post") add(c.buy, "to buy")
+            return "With saved prices: " .. table.concat(parts, ", ") .. ". The real run looks every price up first."
+        end
+        add(c.ready, "ready") add(c.wait, "to check") add(c.done, "done") add(c.fail, "didn't work") add(c.skip, "left alone")
+        if Engine.spent > 0 then parts[#parts + 1] = "spent " .. MR.Money(Engine.spent) end
+        if Engine.state == "done" and c.ready == 0 then
+            local s = "Finished: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing to do")
+            if (Engine.cancelled or 0) > 0 then s = s .. ". Cancelled items are in your mailbox: collect them and press Start to post them again" end
+            return s .. "."
+        end
+        return table.concat(parts, "  -  ")
+    end
+
+    function view:Button()
+        local text, on = Engine:GoText()
+        go:SetText(text)
+        if go:IsEnabled() ~= on then go:SetEnabled(on) end
+    end
+
+    function view:Refresh()
+        skipped:Refresh()
+        self:Button()
+        stop:SetEnabled(Engine:Active())
+        preview:SetEnabled(not Engine:Active())
+        status:SetText(statusText())
+        local data, hidden = {}, 0
+        for _, r in ipairs(Engine.rows) do
+            if r.status ~= "skip" or ns.Get("showSkipped") then data[#data + 1] = r else hidden = hidden + 1 end
+        end
+        table.sort(data, function(a, b)
+            local x, y = SHOW_ORDER[a.status], SHOW_ORDER[b.status]
+            if x ~= y then return x < y end
+            if KIND_SORT[a.kind] ~= KIND_SORT[b.kind] then return KIND_SORT[a.kind] < KIND_SORT[b.kind] end
+            return a.n < b.n
+        end)
+        if Groups:Count() == 0 then
+            list.empty:SetText("No groups yet.\n\nGo to Groups, make one, put items in it and give it a post, cancel or buy rule. Then come back here: Start checks the prices and lists what to do, and each press of the button does the next thing.")
+        elseif hidden > 0 then
+            list.empty:SetText("The rules leave all " .. plural(hidden, "item") .. " alone.\n\nTick \"Show items left alone\" to see why.")
+        elseif Engine.state == "idle" then
+            list.empty:SetText("Press Start at the auction house, or Preview anywhere.")
+        elseif Engine.state == "collect" then
+            list.empty:SetText("Looking for items...")
+        else
+            list.empty:SetText("Nothing to do: none of your items are in a group with a rule for it.")
+        end
+        list:SetData(data)
+    end
+
+    -- "One moment" goes away by itself.
+    local since = 0
+    view:SetScript("OnUpdate", function(_, dt)
+        since = since + dt
+        if since > 0.2 then since = 0 view:Button() end
+    end)
+    return view
+end
+
+---------------------------------------------------------------------------
+-- Groups
+---------------------------------------------------------------------------
+-- What each rule page asks. kind: price, amount (or share), number, choice, check
+local PAGES = {
+    post = {
+        about = "Posts what is in your bags.",
+        { "price", "min", "Minimum price", "Never posted for less. What a vendor pays (after the auction house cut) always counts as a minimum too. Blank: only that." },
+        { "price", "normal", "Normal price", "Asked when no one else sells it.", needed = true },
+        { "price", "max", "Maximum price", "Never posted for more, even if the cheapest listing is far above. Blank: no maximum." },
+        { "amount", "undercut", "Undercut by", "How far under the cheapest listing: an amount like 1c, or a share like 2%." },
+        { "choice", "below", "Cheapest is under minimum", "What to do when someone sells it for less than your minimum price.",
+            { { label = "Don't post", value = "skip" }, { label = "At minimum", value = "min" }, { label = "At normal", value = "normal" } }, 100 },
+        { "choice", "duration", "Duration", "How long the auctions run.", "durations", 84 },
+        { "number", "per", "Items per auction", "0 puts everything in one auction. Several smaller auctions take one press each." },
+        { "number", "cap", "Listed at most", "Never more of an item than this listed at once. 0: no limit.", beside = true },
+        { "number", "keep", "Keep in bags", "This many stay in your bags." },
+    },
+    cancel = {
+        about = "Cancels your auctions so they can be posted again. The deposit is lost, and the items come back by mail.",
+        { "check", "undercut", "Cancel when undercut", "When someone sells it for less, and the post rule would go under them. Stays up when the cheapest is under your minimum price." },
+        { "check", "higher", "Cancel to ask more", "When the post rule would now ask clearly more than your auction does." },
+        { "amount", "higherBy", "...at least this much more", "An amount, or a share of your auction's price like 20%." },
+        { "number", "minLeft", "Not in the last (minutes)", "Auctions that end this soon are left alone." },
+    },
+    buy = {
+        about = "Buys what is listed cheaply enough.",
+        { "price", "max", "Most to pay for one", "Nothing is ever bought for more. The price is checked again when you press the button.", needed = true },
+        { "number", "stock", "Have this many", "Buys until you have this many in bags, bank and mail. 0: buys everything under the maximum price." },
+    },
+}
+
+local function rulePage(parent, kind, state, commitAll)
+    local spec = PAGES[kind]
+    local page = CreateFrame("Frame", nil, parent)
+    page:SetAllPoints()
+    local about = label(page, spec.about, 11, C.muted)
+    about:SetPoint("TOPLEFT", 0, -2)
+
+    local mode = UI.Segmented(page, { { label = "From parent", value = "inherit" }, { label = "Own rule", value = "own" }, { label = "Off", value = "off" } },
+        function() return state.selected and Groups:Mode(state.selected, kind) end,
+        function(v) if state.selected then commitAll() Groups:SetMode(state.selected, kind, v) end end, 110)
+    mode:SetPoint("TOPLEFT", 0, -22)
+    local from = label(page, "", 11, C.muted)
+    from:SetPoint("LEFT", mode, "RIGHT", 12, 0)
+    from:SetPoint("RIGHT", page, "RIGHT", 0, 0)
+    page.mode, page.from = mode, from
+
+    local body = CreateFrame("Frame", nil, page)
+    body:SetPoint("TOPLEFT", 0, -58)
+    body:SetPoint("BOTTOMRIGHT")
+    -- Over the fields while they aren't this group's own.
+    local cover = CreateFrame("Button", nil, page)
+    cover:SetAllPoints(body)
+    cover:SetFrameLevel((page:GetFrameLevel() or 1) + 20)
+
+    local inputs = {}
+    page.inputs = inputs
+    local function set(key, v)
+        if state.selected and Groups:Mode(state.selected, kind) == "own" then Groups:SetField(state.selected, kind, key, v) end
+    end
+    local LBL, STEP = 180 * K(), 28 * K()
+    local line = -1
+    for _, f in ipairs(spec) do
+        local how, key, title, help = f[1], f[2], f[3], f[4]
+        -- "beside" shares the line of the field before, so the page fits AMT's smallest window.
+        if not f.beside then line = line + 1 end
+        local x, y = f.beside and LBL + 100 or 0, -line * STEP
+        local cap = label(body, title)
+        cap:SetPoint("TOPLEFT", x, y - 5)
+        UI.HelpTip(cap, title, (how == "price") and function() return help .. "\n\n" .. priceHelp() end or help)
+        local w
+        if how == "price" or how == "amount" then
+            local out = UI.Text(body, 11, C.muted)
+            w = field(body, how == "price" and 330 or 110, function(t) set(key, t) end, function(t)
+                t = ns.Trim(t)
+                local err = t ~= "" and not (how == "amount" and t:match("^%d+%.?%d*%s*%%$")) and Price.Error(t)
+                if t == "" then
+                    out:SetText(f.needed and (BAD .. "needed: the rule does nothing without it|r") or "")
+                elseif err then
+                    out:SetText(BAD .. err .. "|r")
+                else
+                    local id = state.example
+                    local v = id and Price.Value(t, id)
+                    if how == "amount" and t:find("^%d+%.?%d*%s*%%$") then
+                        out:SetText("")
+                    elseif not id then
+                        out:SetText("")
+                    elseif v then
+                        out:SetText("= " .. MR.Money(math.floor(v + 0.5)) .. " for " .. ns.ItemName(id))
+                    else
+                        out:SetText("not known yet for " .. ns.ItemName(id))
+                    end
+                end
+            end)
+            w.out = out
+            out:SetPoint("LEFT", w, "RIGHT", 10, 0)
+            out:SetPoint("RIGHT", body, "RIGHT", 0, 0)
+            function w:Put(v) self:Set(v) end
+        elseif how == "number" then
+            w = number(body, 70, function(v) set(key, v) end)
+            function w:Put(v) self:Set(v) end
+        elseif how == "check" then
+            local value = false
+            w = UI.Check(body, "", function() return value end, function(v) value = v set(key, v) end)
+            w:SetWidth(30)
+            function w:Put(v) value = v and true or false self:Refresh() end
+        else
+            local value
+            local opts = f[5]
+            if opts == "durations" then
+                opts = {}
+                for d = 1, 3 do opts[d] = { label = MR.Trade.DurationLabel(d), value = d } end
+            end
+            w = UI.Segmented(body, opts, function() return value end, function(v) value = v set(key, v) end, f[6] * K())
+            function w:Put(v) value = v self:Refresh() end
+        end
+        w:SetPoint("TOPLEFT", f.beside and x + 110 * K() or LBL, y)
+        inputs[key] = w
+    end
+
+    function page:Commit()
+        for _, w in pairs(inputs) do if w.edit then w.edit:ClearFocus() end end
+    end
+
+    function page:Refresh()
+        local id = state.selected
+        local g = id and Groups:Get(id)
+        if not g then return end
+        local how = Groups:Mode(id, kind)
+        local rule, source = Groups:Rule(id, kind)
+        mode.buttons[1]:SetText(g.parent and "From parent" or "None")
+        mode:Refresh()
+        if how == "own" then
+            from:SetText("")
+        elseif how == "off" then
+            from:SetText("Off for this group" .. (g.parent and ", whatever its parent does." or "."))
+        elseif rule then
+            from:SetText("Uses the rule of " .. Groups:Path(source) .. ". Own rule starts with a copy of it.")
+        elseif source then
+            from:SetText("Turned off in " .. Groups:Path(source) .. ".")
+        else
+            from:SetText("No rule: press Own rule to make one.")
+        end
+        body:SetShown(rule ~= nil)
+        body:SetAlpha(how == "own" and 1 or 0.45)
+        cover:SetShown(rule ~= nil and how ~= "own")
+        if rule then for key, w in pairs(inputs) do w:Put(rule[key]) end end
+    end
+    return page
+end
+
+-- Items the filters of a group take now, from everything AMT has saved.
+-- done(ids, more) is called later; a newer call replaces an older one.
+local MATCH_KEEP = 200
+local function findMatches(state, group, done)
+    local token = {}
+    state.matching = token
+    local g = Groups:Get(group)
+    if not g or ns.Trim(g.filter) == "" or Price.FilterError(g.filter) then return done({}, 0) end
+    local ids, out, total, i = {}, {}, 0, 0
+    for id in pairs(MR.market and MR.market.items or {}) do if type(id) == "number" then ids[#ids + 1] = id end end
+    local clock = debugprofilestop or function() return GetTime() * 1000 end
+    local function step()
+        if state.matching ~= token then return end
+        local start = clock()
+        while i < #ids and clock() - start < Engine.FRAME_MS do
+            i = i + 1
+            local of, how = Groups:Of(ids[i])
+            if how == "filter" and of == group then
+                total = total + 1
+                if #out < MATCH_KEEP then out[#out + 1] = ids[i] end
+            end
+        end
+        if i < #ids then return C_Timer.After(0, step) end
+        table.sort(out, function(a, b) return (DB:Name(a) or "~") < (DB:Name(b) or "~") end)
+        done(out, total)
+    end
+    C_Timer.After(0, step)
+end
+
+local function itemsPage(parent, state, say)
+    local page = CreateFrame("Frame", nil, parent)
+    page:SetAllPoints()
+    local LBL = 60 * K()
+
+    local addCap = label(page, "Add")
+    addCap:SetPoint("TOPLEFT", 0, -6)
+    local addHolder, addBox = UI.EditBox(page, 330, 24, "Shift-click an item, or type its name or ID")
+    addHolder:SetPoint("TOPLEFT", LBL, 0)
+    addBox:SetMaxLetters(4000) -- pasted lists
+    tip(addBox, "Add items", "An item link (Shift-click), a name, an ID, or a TradeSkillMaster list like i:2589,i:2592.")
+    local addBtn = UI.Button(page, "Add", 54, 24)
+    addBtn:SetPoint("LEFT", addHolder, "RIGHT", 6, 0)
+    local bagBtn = UI.Button(page, "From bags...", 110, 24, "toggle")
+    bagBtn:SetPoint("LEFT", addBtn, "RIGHT", 6, 0)
+    page.addBox, page.addBtn, page.bagBtn = addBox, addBtn, bagBtn
+
+    local filterCap = label(page, "Filter")
+    filterCap:SetPoint("TOPLEFT", 0, -6 - 32 * K())
+    UI.HelpTip(filterCap, "Filter", FILTER_HELP)
+    local info = UI.Text(page, 11, C.muted)
+    local filter = field(page, 330, function(t)
+        if state.selected then Groups:SetFilter(state.selected, t) end
+    end, function(t)
+        local err = ns.Trim(t) ~= "" and Price.FilterError(t)
+        if err then info:SetText(BAD .. err .. "|r")
+        elseif ns.Trim(t) == "" then info:SetText("adds items by itself, like  type: cloth, quality >= 2")
+        else info:SetText(page.matchText or "") end
+    end)
+    filter:SetPoint("TOPLEFT", LBL, -32 * K())
+    tip(filter.edit, "Filter", FILTER_HELP)
+    info:SetPoint("LEFT", filter, "RIGHT", 10, 0)
+    info:SetPoint("RIGHT", page, "RIGHT")
+    page.filter, page.info = filter, info
+
+    local function add(ids)
+        local n, moved = 0, 0
+        for _, id in ipairs(ids) do
+            local was, how = Groups:Of(id)
+            if not (was == state.selected and how == "hand") then
+                if was and how == "hand" then moved = moved + 1 end
+                Groups:Assign(id, state.selected, true)
+                n = n + 1
+            end
+        end
+        Groups:Changed()
+        say(n == 0 and "Already in this group." or ("Added " .. (n == 1 and ns.ItemName(ids[1]) or plural(n, "item"))
+            .. (moved > 0 and (" (" .. moved .. " from another group)") or "") .. "."), n > 0)
+    end
+    local function addText(text)
+        if not state.selected or ns.Trim(text) == "" then return end
+        local ids, why = Groups:ReadItems(text)
+        if not ids then return say(why) end
+        addBox:SetText("")
+        add(ids)
+    end
+    page.AddText = addText
+    addBtn:SetScript("OnClick", function() addText(addBox:GetText()) addBox:ClearFocus() end)
+    addBox:SetScript("OnEnterPressed", function(e) addText(e:GetText()) end)
+    local function onInsertLink(link)
+        if addBox:HasFocus() and type(link) == "string" and MR.ItemID(link) then addText(link) end
+    end
+    if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", onInsertLink) end
+    if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", onInsertLink) end
+    bagBtn:SetScript("OnClick", function()
+        state.picking = not state.picking
+        page:Refresh()
+    end)
+
+    local list = UI.List(page, {
+        rowHeight = 24,
+        linkOf = function(it) return it.id end,
+        createRow = function(row)
+            row.icon = UI.Icon(row, 18)
+            row.icon:SetPoint("LEFT", 4, 0)
+            row.note = UI.Text(row, 11, C.muted, "RIGHT")
+            row.note:SetPoint("RIGHT", -30, 0)
+            row.note:SetWidth(300)
+            row.name = UI.Text(row, 12, C.text)
+            row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+            row.name:SetPoint("RIGHT", row.note, "LEFT", -8, 0)
+            row.remove = CreateFrame("Button", nil, row)
+            row.remove:SetSize(20, 20)
+            row.remove:SetPoint("RIGHT", -4, 0)
+            row.remove.t = UI.Text(row.remove, 14, C.muted, "CENTER")
+            row.remove.t:SetPoint("CENTER")
+            row.remove.t:SetText("x")
+            row.remove:SetScript("OnClick", function() if row.item then Groups:Assign(row.item.id, nil) end end)
+        end,
+        updateRow = function(row, it)
+            local name, e = coloredName(it.id)
+            row.icon:Set(e.texture or MR.ItemIcon(it.id), e.quality)
+            row.name:SetText(name)
+            row.remove:SetShown(it.how == "hand")
+            if it.how == "bag" then
+                local g = Groups:Of(it.id)
+                row.note:SetText(it.n .. " in your bags" .. (g and ("  -  in " .. Groups:Path(g)) or ""))
+            else
+                local st = DB:Stats(it.id)
+                row.note:SetText((it.how == "filter" and "by the filter  -  " or "")
+                    .. (st and st.avg7 and ("7 days: " .. MR.Money(st.avg7, true)) or "no price yet"))
+            end
+        end,
+        onClick = function(it) if it.how == "bag" and state.selected then add({ it.id }) end end,
+        onEnter = function(it, row)
+            itemTip(it.id, row)
+            if it.how == "bag" then GameTooltip:AddLine("Click to put it in this group", 0.6, 0.6, 0.6) end
+            GameTooltip:Show()
+        end,
+    })
+    list:SetPoint("TOPLEFT", 0, -72 * K())
+    list:SetPoint("BOTTOMRIGHT")
+    list.empty:SetWidth(380)
+    page.list = list
+
+    local function bagItems()
+        local out, byID = {}, {}
+        for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+            for slot = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+                local i = C_Container.GetContainerItemInfo(bag, slot)
+                if i and i.itemID and not i.isBound then
+                    local e = byID[i.itemID]
+                    if not e then
+                        e = { id = i.itemID, how = "bag", n = 0 }
+                        byID[i.itemID] = e
+                        out[#out + 1] = e
+                    end
+                    e.n = e.n + (i.stackCount or 1)
+                end
+            end
+        end
+        -- Those without a group first.
+        table.sort(out, function(a, b)
+            local x, y = Groups:Of(a.id) and 1 or 0, Groups:Of(b.id) and 1 or 0
+            if x ~= y then return x < y end
+            return (DB:Name(a.id) or "~") < (DB:Name(b.id) or "~")
+        end)
+        return out
+    end
+
+    function page:Commit() filter.edit:ClearFocus() end
+
+    local function show(matches)
+        if state.picking then
+            list.empty:SetText("Nothing in your bags that can be sold.")
+            return list:SetData(bagItems())
+        end
+        local data = {}
+        for _, id in ipairs(Groups:Items(state.selected)) do data[#data + 1] = { id = id, how = "hand" } end
+        table.sort(data, function(a, b) return (DB:Name(a.id) or "~") < (DB:Name(b.id) or "~") end)
+        for _, id in ipairs(matches or {}) do data[#data + 1] = { id = id, how = "filter" } end
+        list.empty:SetText("No items yet. Add them above, or write a filter that picks them.")
+        list:SetData(data)
+    end
+
+    function page:Refresh()
+        local g = state.selected and Groups:Get(state.selected)
+        if not g then return end
+        bagBtn:SetActive(state.picking)
+        bagBtn:SetText(state.picking and "Done adding" or "From bags...")
+        -- Not again for a change that can't matter: the list would flicker.
+        self.matchText = self.matchText or ""
+        filter:Set(g.filter or "")
+        show(self.matches)
+        local group = state.selected
+        findMatches(state, group, function(ids, total)
+            if state.selected ~= group then return end
+            self.matches = ids
+            self.matchText = "takes " .. plural(total, "item") .. " AMT has prices for"
+                .. (total > #ids and (" (first " .. #ids .. " shown)") or "")
+            if not filter.edit:HasFocus() then filter:Set(Groups:Get(group).filter or "") end
+            show(ids)
+        end)
+    end
+    function page:Clear() self.matches, self.matchText = nil, nil end
+    return page
+end
+
+local function groupsView(parent)
+    local view = CreateFrame("Frame", nil, parent)
+    view:SetAllPoints()
+    local state = { page = "items" }
+    view.state = state
+
+    local left = UI.Panel(view, C.panel)
+    left:SetPoint("TOPLEFT")
+    left:SetPoint("BOTTOMLEFT")
+    left:SetWidth(250)
+    local title = label(left, "Your groups", 13, C.text)
+    title:SetPoint("TOPLEFT", 12, -10)
+
+    local tree = UI.List(left, {
+        rowHeight = 32,
+        createRow = function(row)
+            row.name = UI.Text(row, 12, C.text)
+            row.sub = UI.Text(row, 10, C.muted)
+            row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
+            row.sub:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        end,
+        updateRow = function(row, node)
+            local g = Groups:Get(node.id)
+            row.name:ClearAllPoints()
+            row.name:SetPoint("TOPLEFT", 10 + node.depth * 14, -4)
+            row.name:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+            row.name:SetText(g and g.name or "?")
+            local n = #Groups:Items(node.id)
+            local parts = { plural(n, "item") .. (ns.Trim(g and g.filter) ~= "" and " + filter" or "") }
+            local rules = {}
+            for _, kind in ipairs(Groups.KINDS) do if Groups:Rule(node.id, kind) then rules[#rules + 1] = kind end end
+            parts[#parts + 1] = #rules > 0 and table.concat(rules, ", ") or "no rules"
+            row.sub:SetText(table.concat(parts, "  -  "))
+        end,
+        isSelected = function(node) return node.id == state.selected end,
+        onClick = function(node)
+            if state.moving then return view:MoveTo(node.id) end
+            view:Select(node.id)
+        end,
+    })
+    tree:SetPoint("TOPLEFT", 0, -34)
+    tree:SetPoint("BOTTOMRIGHT", left, "BOTTOMRIGHT", -1, 72)
+    tree.empty:SetWidth(220)
+    tree.empty:SetText("No groups yet.\n\nA group is a set of items with rules for posting, cancelling and buying them. Groups inside a group use its rules unless they have their own.")
+    view.tree = tree
+
+    local newBtn = UI.Button(left, "New group", 112, 24, "primary")
+    newBtn:SetPoint("BOTTOMLEFT", 10, 40)
+    local subBtn = UI.Button(left, "New subgroup", 112, 24)
+    subBtn:SetPoint("LEFT", newBtn, "RIGHT", 6, 0)
+    local importBtn = UI.Button(left, "Import AMT's posting rules", 230, 24, "ghost")
+    importBtn:SetPoint("BOTTOMLEFT", 10, 10)
+    tip(importBtn, "Import", "Makes a group of each of your posting rules in Advanced Market Tool, with its items. AMT's own rules stay as they are.")
+    view.newBtn, view.subBtn, view.importBtn = newBtn, subBtn, importBtn
+
+    local right = UI.Panel(view, C.panel)
+    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
+    right:SetPoint("BOTTOMRIGHT")
+    local form = CreateFrame("Frame", nil, right)
+    form:SetPoint("TOPLEFT", 12, -10)
+    form:SetPoint("BOTTOMRIGHT", -12, 10)
+    local none = UI.Text(right, 12, C.muted, "CENTER")
+    none:SetPoint("CENTER")
+    none:SetWidth(360)
+    none:SetWordWrap(true)
+    none:SetText("Pick a group on the left, or make one.")
+    view.form = form
+
+    local message = UI.Text(form, 11, C.muted)
+    message:SetPoint("BOTTOMLEFT", 0, 6)
+    message:SetPoint("RIGHT", form, "RIGHT", -240, 0)
+    view.message = message
+    local function say(text, good)
+        message:SetText(text or "")
+        message:SetTextColor(unpack(good and C.good or C.muted))
+    end
+
+    local nameBox = field(form, 240, function(t)
+        if state.selected and t ~= "" then Groups:Rename(state.selected, t) else view:Refresh() end
+    end)
+    nameBox:SetPoint("TOPLEFT")
+    nameBox.edit:SetMaxLetters(40)
+    view.nameBox = nameBox
+    local path = label(form, "", 11, C.muted)
+    path:SetPoint("LEFT", nameBox, "RIGHT", 10, 0)
+    path:SetPoint("RIGHT", form, "RIGHT")
+
+    local pages = {}
+    view.pages = pages
+    local function commitAll()
+        nameBox.edit:ClearFocus()
+        for _, p in pairs(pages) do p:Commit() end
+    end
+    local tabs = UI.Segmented(form, { { label = "Items", value = "items" }, { label = "Post", value = "post" }, { label = "Cancel", value = "cancel" }, { label = "Buy", value = "buy" } },
+        function() return state.page end,
+        function(v) commitAll() state.page = v say("") view:Refresh() end, 90)
+    tabs:SetPoint("TOPLEFT", 0, -34)
+    view.tabs = tabs
+    local area = CreateFrame("Frame", nil, form)
+    area:SetPoint("TOPLEFT", 0, -70)
+    area:SetPoint("BOTTOMRIGHT", 0, 34)
+    pages.items = itemsPage(area, state, say)
+    for _, kind in ipairs(Groups.KINDS) do pages[kind] = rulePage(area, kind, state, commitAll) end
+
+    local delBtn = confirmButton(form, "Delete group", 116, function()
+        if not state.selected then return end
+        local parentID = Groups:Get(state.selected).parent
+        Groups:Delete(state.selected)
+        state.selected = nil
+        view:Select(parentID)
+    end)
+    delBtn:SetPoint("BOTTOMRIGHT")
+    tip(delBtn, "Delete group", "Its subgroups go too. The items themselves are only taken out of the group.")
+    local moveBtn = UI.Button(form, "Move...", 110, 24, "ghost")
+    moveBtn:SetPoint("RIGHT", delBtn, "LEFT", -6, 0)
+    view.delBtn, view.moveBtn = delBtn, moveBtn
+
+    -- Move: the next click in the tree says where to; the button itself means the top.
+    moveBtn:SetScript("OnClick", function()
+        if not state.selected then return end
+        if state.moving then return view:MoveTo(nil) end
+        state.moving = true
+        moveBtn:SetText("To top level")
+        say("Click the group it should go into, or \"To top level\".")
+    end)
+    local function stopMoving()
+        state.moving = nil
+        moveBtn:SetText("Move...")
+    end
+    function view:MoveTo(target)
+        stopMoving()
+        if target == state.selected then return say("") end
+        if Groups:Move(state.selected, target) == false then
+            say("A group can't go into itself or its own subgroups.")
+        else
+            say("Moved.", true)
+        end
+    end
+
+    function view:Select(id)
+        commitAll() -- what was being typed belongs to the group before
+        stopMoving()
+        state.selected, state.picking = id, nil
+        pages.items:Clear()
+        say("")
+        self:Refresh()
+    end
+    local function make(parentID)
+        commitAll()
+        local id = Groups:New(parentID and "New subgroup" or "New group", parentID)
+        view:Select(id)
+        nameBox.edit:SetFocus()
+        nameBox.edit:HighlightText()
+    end
+    newBtn:SetScript("OnClick", function() make(nil) end)
+    subBtn:SetScript("OnClick", function() if state.selected then make(state.selected) end end)
+    importBtn:SetScript("OnClick", function()
+        local made, added = Groups:ImportAMT()
+        if made == 0 then return ns.Print("Advanced Market Tool has no posting rules to import (My Bags > Posting rules).") end
+        ns.Print("Made " .. plural(made, "group") .. " with " .. plural(added, "item") .. " from Advanced Market Tool's posting rules.")
+    end)
+
+    -- An item to show prices for: one of this group's, or its subgroups'.
+    local function example()
+        for _, node in ipairs(Groups:Tree()) do
+            if Groups:IsInside(node.id, state.selected) then
+                local id = Groups:Items(node.id)[1]
+                if id then return id end
+            end
+        end
+        return pages.items.matches and pages.items.matches[1]
+    end
+
+    function view:Refresh()
+        if state.selected and not Groups:Get(state.selected) then state.selected = nil end
+        local nodes = Groups:Tree()
+        if not state.selected and nodes[1] then state.selected = nodes[1].id end
+        tree:SetData(nodes)
+        local g = state.selected and Groups:Get(state.selected)
+        subBtn:SetEnabled(g ~= nil)
+        form:SetShown(g ~= nil)
+        none:SetShown(g == nil)
+        if not g then return end
+        nameBox:Set(g.name)
+        path:SetText(g.parent and ("in " .. Groups:Path(g.parent)) or "")
+        state.example = example()
+        tabs:Refresh()
+        for key, p in pairs(pages) do p:SetShown(key == state.page) end
+        pages[state.page]:Refresh()
+    end
+    return view
+end
+
+---------------------------------------------------------------------------
+-- History
+---------------------------------------------------------------------------
+local function historyView(parent)
+    local view = CreateFrame("Frame", nil, parent)
+    view:SetAllPoints()
+    local sum = UI.Text(view, 12, C.text2)
+    sum:SetPoint("TOPLEFT", 2, -4)
+    sum:SetPoint("RIGHT", view, "RIGHT", -4, 0)
+    view.sum = sum
+    local DONE = { post = "Posted", cancel = "Cancelled", buy = "Bought" }
+    local list = UI.List(view, {
+        rowHeight = 24,
+        linkOf = function(e) return e.id end,
+        createRow = function(row)
+            row.icon = UI.Icon(row, 18)
+            row.icon:SetPoint("LEFT", 4, 0)
+            row.when = UI.Text(row, 11, C.muted, "RIGHT")
+            row.when:SetPoint("RIGHT", -8, 0)
+            row.when:SetWidth(110)
+            row.name = UI.Text(row, 12, C.text)
+            row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+            row.name:SetWidth(260)
+            row.what = UI.Text(row, 12, C.text2)
+            row.what:SetPoint("LEFT", row.name, "RIGHT", 8, 0)
+            row.what:SetPoint("RIGHT", row.when, "LEFT", -8, 0)
+        end,
+        updateRow = function(row, e)
+            local name, i = coloredName(e.id)
+            row.icon:Set(i.texture or MR.ItemIcon(e.id), i.quality)
+            row.name:SetText(name)
+            row.what:SetText(string.format("%s %s%s", DONE[e.k] or e.k, MR.Commas(e.q or 1), e.u and (" at " .. MR.Money(math.floor(e.u + 0.5), true)) or ""))
+            row.when:SetText(MR.Ago(e.t))
+        end,
+        onEnter = function(e, row) itemTip(e.id, row) GameTooltip:Show() end,
+    })
+    list:SetPoint("TOPLEFT", 0, -28 * K())
+    list:SetPoint("BOTTOMRIGHT")
+    list.empty:SetText("Nothing done yet.")
+    view.list = list
+
+    function view:Refresh()
+        local data, week = {}, { post = 0, cancel = 0, buy = 0, spent = 0 }
+        local log = ns.db.log
+        for i = #log, 1, -1 do
+            local e = log[i]
+            data[#data + 1] = e
+            if time() - e.t < 7 * 86400 and week[e.k] then
+                week[e.k] = week[e.k] + 1
+                if e.k == "buy" then week.spent = week.spent + (e.q or 1) * (e.u or 0) end
+            end
+        end
+        sum:SetText(string.format("Last 7 days: %d posted, %d cancelled, %d bought%s.", week.post, week.cancel, week.buy,
+            week.spent > 0 and (" for " .. MR.Money(math.floor(week.spent + 0.5))) or ""))
+        list:SetData(data)
+    end
+    return view
+end
+
+---------------------------------------------------------------------------
+-- The three together, in AMT's tab or our own window
+---------------------------------------------------------------------------
+local hosts = {}
+
+local function build(frame)
+    local host = { view = "run", views = {} }
+    hosts[#hosts + 1] = host
+    frame.auto = host
+    host.frame = frame
+    local pick = UI.Segmented(frame, { { label = "Run", value = "run" }, { label = "Groups", value = "groups" }, { label = "History", value = "history" } },
+        function() return host.view end, function(v) host:Show(v) end, 96)
+    pick:SetPoint("TOPLEFT")
+    local options = UI.Button(frame, "Settings", 84, 22, "ghost")
+    options:SetPoint("TOPRIGHT")
+    options:SetScript("OnClick", function() ns.OpenOptions() end)
+    local area = CreateFrame("Frame", nil, frame)
+    area:SetPoint("TOPLEFT", 0, -34)
+    area:SetPoint("BOTTOMRIGHT")
+    local make = { run = runView, groups = groupsView, history = historyView }
+
+    function host:Show(v)
+        if v then self.view = v end
+        if not self.views[self.view] then self.views[self.view] = make[self.view](area) end
+        for key, w in pairs(self.views) do w:SetShown(key == self.view) end
+        pick:Refresh()
+        self.views[self.view]:Refresh()
+    end
+    function host:Update(...)
+        if not frame:IsVisible() then return end
+        for i = 1, select("#", ...) do
+            if self.view == select(i, ...) then return self.views[self.view] and self.views[self.view]:Refresh() end
+        end
+    end
+    function frame:OnShow() host:Show() end
+    return host
+end
+
+-- Several changes in a row are drawn once.
+local pending = {}
+local function update(...)
+    local names, n = { ... }, select("#", ...)
+    for i = 1, n do
+        local key = names[i]
+        if not pending[key] then
+            pending[key] = true
+            C_Timer.After(0, function()
+                pending[key] = nil
+                for _, h in ipairs(hosts) do h:Update(key) end
+            end)
+        end
+    end
+end
+ns.On("RUN", function() update("run") end)
+ns.On("SETTINGS", function() update("run") end)
+ns.On("GROUPS", function() update("groups", "run") end)
+ns.On("LOG", function() update("history") end)
+MR:RegisterCallback("AH_STATE", function() update("run") end)
+
+local Main = MR.MainFrame
+Main.ORDER.automations = 6.5 -- before Settings
+Main:AddTab("automations", "Automations", build)
+
+local window
+local function ownWindow()
+    if window then return window end
+    if not UI.styleApplied then UI.ApplyStyle() end
+    local f = CreateFrame("Frame", "AMTAutomationsFrame", UIParent)
+    window = f
+    f:SetSize(1000, 640)
+    f:SetFrameStrata("HIGH")
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    f:SetMovable(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, rel, x, y = self:GetPoint()
+        ns.db.window = { point, rel, x, y }
+    end)
+    local at = ns.db.window or { "CENTER", "CENTER", 0, 0 }
+    f:SetPoint(at[1], UIParent, at[2], at[3], at[4])
+    UI.Tex(f, C.bg or C.panel):SetAllPoints()
+    UI.Border(f)
+    UI.Decorate(f)
+    local t = label(f, "Automations", 14, C.text)
+    t:SetPoint("TOPLEFT", 14, -12)
+    local x = UI.Button(f, "x", 24, 22, "ghost")
+    x:SetPoint("TOPRIGHT", -8, -8)
+    x:SetScript("OnClick", function() f:Hide() end)
+    UI.ClassicClose(f, x)
+    local inner = CreateFrame("Frame", nil, f)
+    inner:SetPoint("TOPLEFT", 14, -40)
+    inner:SetPoint("BOTTOMRIGHT", -14, 14)
+    build(inner)
+    f.inner = inner
+    f:Hide()
+    f:SetScript("OnShow", function() inner:OnShow() end)
+    table.insert(UISpecialFrames, "AMTAutomationsFrame")
+    return f
+end
+
+-- view: "run", "groups", "history", or nil for the one open last.
+function ns.OpenUI(view)
+    if not MR.db or not ns.db then return end
+    if MR.DefaultAH and MR.DefaultAH:Active() then
+        local f = ownWindow()
+        if view then f.inner.auto.view = view end
+        if f:IsShown() then f.inner:OnShow() else f:Show() end
+        return
+    end
+    local f = Main:Create()
+    local tab = Main.tabs.automations.frame
+    if view and tab and tab.auto then tab.auto.view = view end
+    Main:Select("automations")
+    f:Show()
+end

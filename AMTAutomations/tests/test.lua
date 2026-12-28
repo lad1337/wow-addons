@@ -1,0 +1,425 @@
+local ROOT = ...
+assert(loadfile(ROOT .. "/AMTAutomations/tests/stub.lua"))(ROOT)
+local out, bad, count = {}, 0, 0
+local function say(s) out[#out + 1] = s end
+
+-- Advanced Market Tool as it is on disk, without sharing over the network.
+local MR = {}
+local skip = { ["Share.lua"] = 1, ["HistoryRun.lua"] = 1, ["Network.lua"] = 1, ["Compat.lua"] = 1, ["Alarms.lua"] = 1, ["Guard.lua"] = 1,
+    ["Tooltip.lua"] = 1, ["Data/ForeverRecipes.lua"] = 1 }
+local files = {}
+for _, f in ipairs(World.TocFiles("AdvancedMarketTool")) do
+    if not skip[f] and not f:match("^Libs/") and (not f:match("^UI/") or f == "UI/Widgets.lua") then files[#files + 1] = f end
+end
+World.Load("AdvancedMarketTool", files, MR)
+-- Sharing is left out; purchases only borrow its number format.
+MR.Share = { _b36 = function(n) return tostring(n) end, _n36 = tonumber, SendKind = function() end, DropAnswers = function() end, Queue = function() end }
+AdvancedMarketTool.Debug = function(_, m) World.errors[#World.errors + 1] = tostring(m) end
+function MR.ItemEntry(id) return { name = MR.Database:Name(id), quality = 1, texture = 1 } end
+MR.MainFrame = { tabs = {}, order = {}, ORDER = { queue = 6, settings = 7 } }
+function MR.MainFrame:AddTab(key, label, build) self.tabs[key] = { key = key, label = label, build = build } table.insert(self.order, key) end
+function MR.MainFrame:Create() return UIParent end
+function MR.MainFrame:Select() end
+World.Event("ADDON_LOADED", "AdvancedMarketTool")
+World.Event("PLAYER_LOGIN")
+MR.db.settings.autoScan, MR.db.settings.autoRescan = false, false
+
+local ns = {}
+World.Load("AMTAutomations", World.TocFiles("AMTAutomations"), ns)
+World.Event("ADDON_LOADED", "AMTAutomations")
+World.Wait(1)
+local DB, G, D, P, E = MR.Database, ns.Groups, ns.Decide, ns.Price, ns.Engine
+
+local function check(what, got, want)
+    count = count + 1
+    if got ~= want then
+        bad = bad + 1
+        say("FAIL " .. what .. ": got " .. tostring(got) .. ", wanted " .. tostring(want))
+    end
+end
+local function has(what, text, part)
+    count = count + 1
+    if not tostring(text):find(part, 1, true) then bad = bad + 1 say("FAIL " .. what .. ": \"" .. tostring(text) .. "\" lacks \"" .. part .. "\"") end
+end
+local function test(name, fn)
+    local ok, err = xpcall(fn, function(e) return debug.traceback(e, 2) end)
+    if not ok then bad = bad + 1 say("FAIL " .. name .. " stopped: " .. tostring(err)) end
+end
+
+-- Items: linen usually 1s (100c), sells to a vendor for 10c.
+local LINEN, SWORD, WOOL, GEAR = 2589, 1001, 2592, 1002
+World.items = {
+    [LINEN] = { id = LINEN, name = "Linen Cloth", vendor = 10 },
+    [WOOL] = { id = WOOL, name = "Wool Cloth", vendor = 30 },
+    [SWORD] = { id = SWORD, name = "Big Sword", vendor = 100, single = true, stack = 1, class = "Weapon", sub = "Sword", quality = 2, ilvl = 20 },
+    [GEAR] = { id = GEAR, name = "Odd Relic", vendor = 0, single = true, stack = 1, class = "Armor", sub = "Misc", quality = 3 },
+}
+local function price(id, market)
+    local days = {}
+    local it = DB:Item(id, true)
+    for d = 1, 10 do DB.SetDay(it, MR.Today() - d, { market, market, 50, 0, 1, 0 }) end
+    DB:Record(id, { market, market, 50, 5 }, time() - 7200, nil, { name = World.items[id].name, quality = 1 }, true)
+end
+for id, m in pairs({ [LINEN] = 100, [WOOL] = 300, [SWORD] = 5000, [GEAR] = 9000 }) do price(id, m) end
+
+local function reset()
+    if World.open then World.Event("AUCTION_HOUSE_CLOSED") end
+    for id in pairs(CopyTable(ns.db.groups)) do G:Delete(id) end
+    World.bags, World.owned, World.ah, World.calls, World.chat, World.bank = {}, {}, {}, {}, {}, {}
+    World.money, World.refuse, World.silent, World.postConfirm, World.confirmed, World.priceJump, World.emptyOnce = 1000000
+    MR.db.ledger, MR.db.sales = {}, {}
+    MR:Fire("LEDGER_UPDATED")
+    for k, v in pairs(ns.DEFAULTS) do ns.db.settings[k] = v end
+    ns.db.settings.notice = false
+    for id, m in pairs({ [LINEN] = 100, [WOOL] = 300, [SWORD] = 5000, [GEAR] = 9000 }) do price(id, m) end
+    World.open = true
+    World.Event("AUCTION_HOUSE_SHOW")
+    World.Wait(5)
+end
+local function group(name, items, rules)
+    local id = G:New(name)
+    for _, i in ipairs(items) do G:Assign(i, id) end
+    for kind, fields in pairs(rules or {}) do
+        G:SetMode(id, kind, "own")
+        for k, v in pairs(fields) do G:SetField(id, kind, k, v) end
+    end
+    return id
+end
+local function row(kind, id)
+    for _, r in ipairs(E.rows) do if r.kind == kind and (not id or r.id == id) then return r end end
+    return {}
+end
+local function calls(name)
+    local n, last = 0, nil
+    for _, c in ipairs(World.calls) do if c[1] == name then n, last = n + 1, c end end
+    return n, last
+end
+-- Press the button every half second until the run is over.
+local function play(presses)
+    E:Start()
+    World.Wait(2)
+    for _ = 1, presses or 60 do
+        if E.state ~= "run" and E.state ~= "collect" then break end
+        E:Go()
+        World.Wait(0.5)
+    end
+end
+
+test("prices", function()
+    check("money", P.Value("12g 50s", LINEN), 125000)
+    check("money joined", P.Value("1g2s3c", LINEN), 10203)
+    check("percent", P.Value("90% avg7", LINEN), 90)
+    check("percent of", P.Value("50% of avg7", LINEN), 50)
+    check("order of operations", P.Value("1c + 2 * 3c - 4c / 2", LINEN), 5)
+    check("max", P.Value("max(70% avg7, 120% vendorsell)", LINEN), 70)
+    check("unknown sum", P.Value("avgbuy + 1c", LINEN), nil)
+    check("unknown left out", P.Value("max(avgbuy, 5c)", LINEN), 5)
+    check("first", P.Value("first(avgbuy, avg7)", LINEN), 100)
+    check("ifgt", P.Value("ifgt(avg7, 50c, 1s, 2s)", LINEN), 100)
+    check("case", P.Value("  AVG7 ", LINEN), 100)
+    check("amount share", P.Amount("5%", LINEN, 200), 10)
+    for _, t in ipairs({ "", "70%% avg7", "max(1g", "foo", "1x", "avg7 avg7", "+", "avg7)", "1g ' 2" }) do
+        check("wrong: " .. t, P.Error(t) ~= nil, true)
+    end
+    check("all defaults read", P.Error(G.RULE.post.min) or P.Error(G.RULE.post.normal) or P.Error(G.RULE.post.max) or P.Error(G.RULE.buy.max), nil)
+end)
+
+test("filters", function()
+    check("class", P.Matches("class: trade goods", LINEN), true)
+    check("both", P.Matches("type: cloth, name: wool", LINEN), false)
+    check("not", P.Matches("type: cloth, not name: wool", LINEN), true)
+    check("compare", P.Matches("quality >= 2, avg7 > max(1s, 2s)", SWORD), true)
+    check("compare no", P.Matches("quality >= 3", SWORD), false)
+    check("empty takes nothing", P.Matches("", LINEN), false)
+    check("bad takes nothing", P.Matches("colour: red", LINEN), false)
+    check("bad says so", P.FilterError("colour: red") ~= nil, true)
+end)
+
+test("groups", function()
+    reset()
+    local top = G:New("Cloth")
+    local sub = G:New("Good cloth", top)
+    G:Assign(LINEN, top) G:Assign(WOOL, sub)
+    check("inherits", select(2, G:Rule(sub, "post")), top)
+    G:SetMode(sub, "post", "own")
+    G:SetField(sub, "post", "keep", 5)
+    check("own rule", G:Rule(sub, "post").keep, 5)
+    check("parent unchanged", G:Rule(top, "post").keep, 0)
+    G:SetMode(sub, "post", "off")
+    check("off", G:Rule(sub, "post"), nil)
+    G:SetMode(sub, "post", "own")
+    check("off and on keeps it", G:Rule(sub, "post").keep, 5)
+    check("not into itself", G:Move(top, sub), false)
+    G:SetFilter(top, "type: sword")
+    check("filter", G:Of(SWORD), top)
+    G:Assign(SWORD, sub)
+    check("hand before filter", G:Of(SWORD), sub)
+    G:Assign(LINEN, sub)
+    check("one group only", #G:Items(top), 0)
+    check("tsm list", #G:ReadItems("i:2589,i:2592,i:2589"), 2)
+    check("links", #G:ReadItems(World.Link(LINEN) .. World.Link(SWORD)), 2)
+    check("name", (G:ReadItems("wool cloth") or {})[1], WOOL)
+    G:Delete(top)
+    check("subgroups go too", G:Count(), 0)
+    check("no group", G:Of(LINEN), nil)
+end)
+
+test("import", function()
+    reset()
+    MR.db.postRules = nil
+    local r = MR.Rules:New("Mats")
+    MR.Rules:Set(r, "below", "lowest")
+    MR.Rules:Assign(LINEN, r)
+    local made, added = G:ImportAMT()
+    check("made", made, 1) check("added", added, 1)
+    local rule = G:Rule(G:Of(LINEN), "post")
+    check("min", P.Value(rule.min, LINEN), 80)
+    check("below", rule.below, "min")
+    -- Same price as AMT's own rule would give.
+    check("same as AMT", D.PostPrice(rule, LINEN, 95), MR.Rules:Suggest(LINEN, 95, 1, MR.Trade.RoundPrice).price)
+    MR.db.postRules = nil
+end)
+
+test("post price", function()
+    local r = CopyTable(G.RULE.post)
+    check("undercut", D.PostPrice(r, LINEN, 95), 94)
+    check("alone", D.PostPrice(r, LINEN, nil), 100)
+    check("max", D.PostPrice(r, LINEN, 500), 200)
+    check("under min", D.PostPrice(r, LINEN, 60), nil)
+    r.below = "min" check("at min", D.PostPrice(r, LINEN, 60), 70)
+    r.below = "normal" check("at normal", D.PostPrice(r, LINEN, 60), 100)
+    check("just over min", D.PostPrice(r, LINEN, 70), 70)
+    r.undercut = "10%" check("share", D.PostPrice(r, LINEN, 100), 90)
+    check("own is cheapest", D.PostPrice(r, LINEN, 100, 96), 96)
+    r.min, r.below = "1c", "skip"
+    check("never under vendor", D.PostPrice(r, LINEN, 5), nil)
+    r.min = "avgbuy" check("unknown min", D.PostPrice(r, LINEN, 95), nil)
+end)
+
+test("cancel", function()
+    local r, p = CopyTable(G.RULE.cancel), CopyTable(G.RULE.post)
+    local a = { unit = 100, qty = 5, left = 9999 }
+    check("undercut", D.Cancel(r, p, LINEN, { other = 90 }, a) ~= nil, true)
+    check("fine", D.Cancel(r, p, LINEN, { other = 101 }, a), nil)
+    check("tie", D.Cancel(r, p, LINEN, { other = 100 }, a), nil)
+    check("market under min", D.Cancel(r, p, LINEN, { other = 50 }, a), nil)
+    check("bid", D.Cancel(r, p, LINEN, { other = 90 }, { unit = 100, qty = 5, hasBid = true }), nil)
+    check("ends soon", D.Cancel(r, p, LINEN, { other = 90 }, { unit = 100, qty = 5, left = 60 }), nil)
+    p.below = "normal"
+    check("nothing gained", D.Cancel(r, p, LINEN, { other = 50 }, a), nil)
+    check("higher off", D.Cancel(r, p, LINEN, { other = 190 }, a), nil)
+    r.higher = true
+    check("higher", D.Cancel(r, p, LINEN, { other = 190 }, a) ~= nil, true)
+    check("not enough higher", D.Cancel(r, p, LINEN, { other = 115 }, a), nil)
+end)
+
+test("buy", function()
+    local r = CopyTable(G.RULE.buy)
+    local m = { commodity = true, listings = { { unit = 50, qty = 5, own = true }, { unit = 60, qty = 5 }, { unit = 70, qty = 100 }, { unit = 71, qty = 9 } } }
+    local d = D.Buy(r, LINEN, m, 0, nil)
+    check("qty", d.qty, 20) check("total", d.total, 5 * 60 + 15 * 70)
+    r.stock = 0 check("everything under max", D.Buy(r, LINEN, m, 0, nil).qty, 105)
+    check("purse", D.Buy(r, LINEN, m, 0, 370).qty, 6)
+    check("no money", D.Buy(r, LINEN, m, 0, 59), nil)
+    r.stock = 20 check("enough", D.Buy(r, LINEN, m, 20, nil), nil)
+    r.max = "avgbuy" check("unknown max", D.Buy(r, LINEN, m, 0, nil), nil)
+    r.max = "" check("no max", D.Buy(r, LINEN, m, 0, nil), nil)
+end)
+
+test("run: post", function()
+    reset()
+    group("Cloth", { LINEN }, { post = { keep = 4, per = 10 } })
+    World.bags = { { id = LINEN, n = 20 }, { id = LINEN, n = 9 }, { id = LINEN, n = 7, bound = true } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 10 } }
+    play()
+    check("auctions", calls("post"), 3)
+    check("price", World.owned[1].u, 94)
+    check("last one", World.owned[3].n, 5)
+    check("kept", World.bags[2].n + (World.bags[1] and World.bags[1].n or 0), 4)
+    check("row", row("post").status, "done") check("row qty", row("post").qty, 25)
+    check("over", E.state, "done")
+    check("logged", ns.db.log[#ns.db.log].q, 5)
+    -- Again: ours is the cheapest, nothing left to post.
+    play()
+    check("nothing more", calls("post"), 3)
+end)
+
+test("run: cap, confirm, refusal", function()
+    reset()
+    group("Cloth", { LINEN }, { post = { cap = 12 } })
+    World.bags = { { id = LINEN, n = 20 } }
+    World.owned = { { auctionID = 5, id = LINEN, n = 5, u = 90 } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 10 } }
+    World.postConfirm = true
+    play()
+    local _, last = calls("post")
+    check("cap", last[3], 7) check("own price", last[4], 90)
+    check("confirmed", row("post").status, "done")
+    reset()
+    group("Cloth", { LINEN })
+    World.bags = { { id = LINEN, n = 20 } }
+    World.refuse = true
+    play()
+    check("gives up", row("post").status, "fail")
+    check("three tries", calls("post"), 3)
+end)
+
+test("run: cancel", function()
+    reset()
+    group("Cloth", { LINEN, WOOL })
+    World.owned = { { auctionID = 11, id = LINEN, n = 5, u = 100 }, { auctionID = 12, id = WOOL, n = 5, u = 300 },
+        { auctionID = 13, id = LINEN, n = 5, u = 100, bidder = "X" }, { auctionID = 14, id = LINEN, n = 5, u = 100, sold = true } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 10 } }
+    World.ah[WOOL] = { { id = 2, u = 310, n = 10 } }
+    play()
+    local n, last = calls("cancel")
+    check("one", n, 1) check("the undercut one", last[2], 11)
+    check("done", row("cancel", LINEN).status, "done")
+    has("reason", row("cancel", WOOL).reason, "still the cheapest")
+    check("three left", #World.owned, 3)
+end)
+
+test("run: buy commodity", function()
+    reset()
+    group("Cloth", { LINEN }, { buy = { stock = 30 } })
+    World.bags = { { id = LINEN, n = 5 } } World.bank = { [LINEN] = 5 }
+    G:SetMode(G:Of(LINEN), "post", "off")
+    World.ah[LINEN] = { { id = 1, u = 50, n = 8 }, { id = 2, u = 65, n = 50 }, { id = 3, u = 90, n = 50 } }
+    play()
+    check("spent", 1000000 - World.money, 8 * 50 + 12 * 65)
+    check("row", row("buy").status, "done")
+    check("counted", E.spent, 8 * 50 + 12 * 65)
+    -- What is in the mail counts as had.
+    play()
+    check("not twice", calls("confirm"), 1)
+end)
+
+test("run: buy limits", function()
+    reset()
+    group("Cloth", { LINEN }, { buy = { stock = 0 } })
+    ns.db.settings.budget = "5s"
+    World.ah[LINEN] = { { id = 1, u = 50, n = 100 } }
+    play()
+    check("budget", 1000000 - World.money, 500)
+    play()
+    check("budget is per visit", 1000000 - World.money, 500)
+    reset()
+    group("Cloth", { LINEN }, { buy = { stock = 0 } })
+    ns.db.settings.reserve = "99g 99s"
+    World.ah[LINEN] = { { id = 1, u = 50, n = 100 } }
+    play()
+    check("reserve", World.money, 999900)
+    reset()
+    group("Cloth", { LINEN }, { buy = { stock = 0 } })
+    ns.db.settings.reserve = "lots"
+    World.ah[LINEN] = { { id = 1, u = 50, n = 100 } }
+    play()
+    check("a limit it can't read stops buying", World.money, 1000000)
+    -- The quote is dearer than the listings were.
+    reset()
+    group("Cloth", { LINEN }, { buy = { stock = 10 } })
+    World.ah[LINEN] = { { id = 1, u = 60, n = 100 } }
+    World.priceJump = 200
+    play()
+    check("price went up", World.money, 1000000)
+    check("given up", row("buy").status, "fail")
+end)
+
+test("run: buy items, by filter", function()
+    reset()
+    local g = G:New("Cheap blades")
+    G:SetFilter(g, "type: sword")
+    G:SetMode(g, "buy", "own") G:SetField(g, "buy", "stock", 2)
+    World.ah[SWORD] = { { id = 21, u = 2000, n = 1 }, { id = 22, u = 3000, n = 1 }, { id = 23, u = 3100, n = 1 } }
+    play()
+    check("not looked at: saved price is over the maximum", calls("search"), 0)
+    DB:Record(SWORD, { 5000, 2000, 3, 3 }, time(), nil, nil, true)
+    play()
+    check("two", calls("bid"), 2) check("paid", 1000000 - World.money, 5000)
+    check("row qty", row("buy").qty, 2)
+end)
+
+test("run: careful", function()
+    -- No answer at all.
+    reset()
+    group("Cloth", { LINEN })
+    World.bags = { { id = LINEN, n = 5 } }
+    World.silent = true
+    E:Start() World.Wait(50)
+    check("no answer, no post", row("post").status, "fail")
+    -- "None listed" once for something listed a moment ago.
+    reset()
+    DB:Record(LINEN, { 100, 95, 50, 5 }, time(), nil, nil, true)
+    group("Cloth", { LINEN })
+    World.bags = { { id = LINEN, n = 5 } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 10 } }
+    World.emptyOnce = 2 -- AMT asks twice by itself
+    play()
+    check("asked again", World.owned[1].u, 94)
+    -- An old lookup is done again before posting.
+    reset()
+    group("Cloth", { LINEN })
+    World.bags = { { id = LINEN, n = 5 } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 10 } }
+    E:Start() World.Wait(3)
+    check("ready", row("post").status, "ready")
+    World.ah[LINEN][1].u = 85
+    World.now = World.now + 200
+    E:Go() World.Wait(2) E:Go() World.Wait(2) E:Go() World.Wait(1)
+    check("new price", World.owned[1] and World.owned[1].u, 84)
+    -- You search for something else meanwhile.
+    reset()
+    group("Cloth", { LINEN })
+    World.bags = { { id = LINEN, n = 5 } }
+    E:Start() World.Wait(1)
+    MR.Trade:Search(WOOL, function() end)
+    World.Wait(6)
+    check("goes on", row("post").status, "ready")
+    -- Random bonus, saved and unsellable items stay out of it.
+    reset()
+    group("All", { SWORD, GEAR, WOOL })
+    World.items[GEAR].unsellable = true
+    MR.Bags:SetSaved(WOOL, true)
+    World.bags = { { id = SWORD, n = 1, link = "|cffffffff|Hitem:1001::::::589:|h[Big Sword of the Bear]|h|r" }, { id = GEAR, n = 1 }, { id = WOOL, n = 1 } }
+    play()
+    check("none posted", calls("post"), 0)
+    has("bonus", row("post", SWORD).reason, "random bonus")
+    has("saved", row("post", WOOL).reason, "Save")
+    has("unsellable", row("post", GEAR).reason, "can't be auctioned")
+    MR.Bags:SetSaved(WOOL, false)
+    -- The auction house closes in the middle.
+    reset()
+    group("Cloth", { LINEN })
+    World.bags = { { id = LINEN, n = 5 } }
+    E:Start() World.Wait(3)
+    World.Event("AUCTION_HOUSE_CLOSED") World.open = false
+    check("stopped", E.state, "done")
+    E:Go()
+    check("nothing sent", calls("post"), 0)
+end)
+
+test("preview", function()
+    reset()
+    World.Event("AUCTION_HOUSE_CLOSED") World.open = false
+    group("Cloth", { LINEN }, { buy = { stock = 20 } })
+    World.bags = { { id = LINEN, n = 5 } }
+    DB:Record(LINEN, { 100, 60, 50, 5 }, time(), nil, nil, true)
+    DB:SaveListings(LINEN, time(), DB.ListingSnapshot({ { 60, 3 }, { 100, 40 } }, 100), "")
+    E:Preview() World.Wait(1)
+    check("buy planned", row("buy").status, "plan") check("three", row("buy").qty, 3)
+    check("not posted under the minimum", row("post").status, "skip")
+    check("asks nothing", #World.calls, 0)
+    local c
+    E:Preview(function(x) c = x end) World.Wait(1)
+    check("quiet count", c.buy, 1)
+end)
+
+local ui = assert(loadfile(ROOT .. "/AMTAutomations/tests/ui.lua"))()
+test("window", function() ui({ MR = MR, ns = ns, check = check, has = has, reset = reset, group = group, LINEN = LINEN, WOOL = WOOL, SWORD = SWORD }) end)
+
+for i, e in ipairs(World.errors) do
+    if i <= 8 then say("FAIL error caught by AMT: " .. e) end
+    bad = bad + 1
+end
+say(string.format("%d checks, %d failed", count, bad))
+return table.concat(out, "\n")

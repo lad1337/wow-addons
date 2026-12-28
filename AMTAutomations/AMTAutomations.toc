@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: AMT Automations
+## Notes: Rules for Advanced Market Tool, like TradeSkillMaster's operations: put items in groups (by hand or with a filter) and say when to post, cancel and buy them. Finds what to do at the auction house; you press one button for each action. /auto
+## Author: lad1337
+## Version: 1.0
+## IconTexture: Interface\AddOns\AMTAutomations\img\icon
+## Dependencies: AdvancedMarketTool
+## SavedVariables: AMTAutomationsDB
+## AddonCompartmentFunc: AMTAutomations_OnAddonCompartmentClick
+
+Core.lua
+Price.lua
+Groups.lua
+Decide.lua
+Engine.lua
+UI.lua
+Options.lua

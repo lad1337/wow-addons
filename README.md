@@ -104,6 +104,20 @@ recorded that way are removed once, with a copy kept in <code>AMTBridgeDB.repeat
 </td>
 </tr>
 <tr>
+<td align="center"><img src="docs/icons/AMTAutomations.png" width="64" alt=""></td>
+<td>
+<b>AMT Automations</b> · <code>AMTAutomations</code><br>
+TradeSkillMaster-style groups and operations for Advanced Market Tool, in an "Automations" tab of its window. Put items in groups
+(by hand, from your bags, from a TSM <code>i:123,i:456</code> list, or with a filter like <code>type: cloth, quality &gt;= 2</code>) and give a group rules to
+<i>post</i> (minimum, normal and maximum price, undercut, stack size, limit, keep some), <i>cancel</i> (undercut, or could ask more now) and
+<i>buy</i> (everything under a price, until you have enough). Subgroups use their parent's rules unless they have their own. Prices are
+expressions such as <code>max(70% avg7, 120% vendorsell)</code>. At the auction house it looks the prices up, lists what to do and why, and each press of one
+button (or key) does the next thing: the game takes one action per press. Never posts under vendor price; budget and gold reserve for buying.
+Preview shows what it would do anywhere.<br>
+<sub>Setup: <code>/auto</code> · <code>/auto preview|groups|options|help</code> · key binding "Do next" or <code>/click AMTAutomationsGoButton</code> · needs AdvancedMarketTool · tests outside the game: <code>tests\run.ps1</code></sub>
+</td>
+</tr>
+<tr>
 <td align="center"><img src="docs/icons/AMTCore.png" width="64" alt=""></td>
 <td>
 <b>AMT Core</b> · <code>AMTCore</code><br>
