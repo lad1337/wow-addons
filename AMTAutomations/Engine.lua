@@ -288,6 +288,17 @@ local function decide(self, w, ready)
     local going = {}
     if w.cancel then
         local rule = ruleFor(id, "cancel")
+        -- Ours that nobody undercuts and that stay up.
+        m.kept = nil
+        local kept
+        for _, a in ipairs(w.cancel) do
+            local was = w.rows["c" .. a.auctionID]
+            if a.unit and m.other and a.unit <= m.other and not (was and was.status == "done")
+                and not (rule and Decide.Cancel(rule, post, id, m, a)) and (not kept or a.unit < kept) then
+                kept = a.unit
+            end
+        end
+        m.kept = kept
         for _, a in ipairs(w.cancel) do
             local key = "c" .. a.auctionID
             local was = w.rows[key]

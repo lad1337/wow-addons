@@ -301,14 +301,17 @@ local PAGES = {
         { "amount", "undercut", "Undercut by", "How far under the cheapest listing: an amount like 1c, or a share like 2%." },
         { "choice", "below", "Cheapest is under minimum", "What to do when someone sells it for less than your minimum price.",
             { { label = "Don't post", value = "skip" }, { label = "At minimum", value = "min" }, { label = "At normal", value = "normal" } }, 100 },
+        { "choice", "own", "You're the cheapest already", "When your own auction is the cheapest (or as cheap as the next seller's) and you have more to post.\n\nSame price: as your other auction.\nUndercut others: as if yours weren't there, under the cheapest other seller.\nDon't post: wait until it sold or someone undercuts you.",
+            { { label = "Same price", value = "same" }, { label = "Undercut others", value = "undercut" }, { label = "Don't post", value = "skip" } }, 116 },
         { "choice", "duration", "Duration", "How long the auctions run.", "durations", 84 },
         { "number", "per", "Items per auction", "0 puts everything in one auction. Several smaller auctions take one press each." },
-        { "number", "cap", "Listed at most", "Never more of an item than this listed at once. 0: no limit.", beside = true },
-        { "number", "keep", "Keep in bags", "This many stay in your bags." },
+        { "number", "cap", "Listed at most", "Never more of an item than this listed at once. 0: no limit.", beside = 280 },
+        { "number", "keep", "Keep in bags", "This many stay in your bags.", beside = 460 },
     },
     cancel = {
         about = "Cancels your auctions so they can be posted again. The deposit is lost, and the items come back by mail.",
         { "check", "undercut", "Cancel when undercut", "When someone sells it for less, and the post rule would go under them. Stays up when the cheapest is under your minimum price." },
+        { "amount", "by", "...by at least", "Smaller undercuts are left alone: an amount like 1s, or a share of your auction's price like 2%. Blank: cancel for any undercut, even 1c." },
         { "check", "higher", "Cancel to ask more", "When the post rule would now ask clearly more than your auction does." },
         { "amount", "higherBy", "...at least this much more", "An amount, or a share of your auction's price like 20%." },
         { "number", "minLeft", "Not in the last (minutes)", "Auctions that end this soon are left alone." },
@@ -355,7 +358,7 @@ local function rulePage(parent, kind, state, commitAll)
         local how, key, title, help = f[1], f[2], f[3], f[4]
         -- "beside" shares the line of the field before, so the page fits AMT's smallest window.
         if not f.beside then line = line + 1 end
-        local x, y = f.beside and LBL + 100 or 0, -line * STEP
+        local x, y = f.beside and f.beside * K() or 0, -line * STEP
         local cap = label(body, title)
         cap:SetPoint("TOPLEFT", x, y - 5)
         UI.HelpTip(cap, title, (how == "price") and function() return help .. "\n\n" .. priceHelp() end or help)
@@ -435,7 +438,13 @@ local function rulePage(parent, kind, state, commitAll)
         body:SetShown(rule ~= nil)
         body:SetAlpha(how == "own" and 1 or 0.45)
         cover:SetShown(rule ~= nil and how ~= "own")
-        if rule then for key, w in pairs(inputs) do w:Put(rule[key]) end end
+        if rule then
+            for key, w in pairs(inputs) do
+                local v = rule[key]
+                if v == nil then v = Groups.RULE[kind][key] end -- a setting newer than the rule
+                w:Put(v)
+            end
+        end
     end
     return page
 end

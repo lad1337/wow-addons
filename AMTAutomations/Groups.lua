@@ -22,6 +22,7 @@ Groups.RULE = {
         max = "200% first(avg7, dbmarket)",
         undercut = "1c",
         below = "skip",   -- cheapest under min: skip, min (post at min), normal
+        own = "same",     -- we are the cheapest already: same (price), undercut (the others), skip
         duration = 2,     -- 1-3, as AMT: short, middle, long
         per = 0,          -- items per auction, 0 = all in one
         cap = 0,          -- most items listed at once, 0 = no limit
@@ -30,6 +31,7 @@ Groups.RULE = {
     cancel = {
         on = true,
         undercut = true,  -- someone is cheaper, and the post rule would go under them
+        by = "",          -- only when undercut by at least this much ("" = any)
         higher = false,   -- the post rule would now ask at least this much more
         higherBy = "20%",
         minLeft = 30,     -- minutes: auctions about to end are left alone

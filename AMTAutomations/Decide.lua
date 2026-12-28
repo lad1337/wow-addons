@@ -47,6 +47,11 @@ function Decide.PostPrice(r, id, other, mine)
         return p
     end
 
+    -- What to do when we are the cheapest already is up to the rule.
+    if mine and mine >= low and (not other or mine <= other) then
+        if r.own == "skip" then return nil, "you are the cheapest already" end
+        if r.own == "undercut" then mine = nil end
+    end
     if not other then
         if mine and mine >= low and mine <= high then return up(mine), "same price as your other auction" end
         return up(normal), "no one else sells it: normal price"
@@ -88,6 +93,8 @@ end
 ---------------------------------------------------------------------------
 -- Cancel. a: { unit, qty, left (seconds, nil = unknown), hasBid }
 -- post: the item's post rule, which says what it would be listed for again.
+-- m.kept: our cheapest auction that stays up (nil = none), which the post rule
+-- may want to match.
 -- Returns reason (cancel it), or nil and why it stays.
 ---------------------------------------------------------------------------
 function Decide.Cancel(r, post, id, m, a)
@@ -97,8 +104,14 @@ function Decide.Cancel(r, post, id, m, a)
     local unit = whole(a.unit)
     local undercut = m.other and whole(m.other) < unit
     if undercut and r.undercut then
+        if ns.Trim(r.by) ~= "" then
+            local least = Price.Amount(r.by, id, unit)
+            if not least then return nil, "undercut, but how much it takes to cancel isn't known yet" end
+            local gap = unit - whole(m.other)
+            if gap < least then return nil, "undercut by only " .. money(gap) end
+        end
         if not post then return "undercut at " .. money(m.other) end
-        local again, why = Decide.PostPrice(post, id, m.other, nil)
+        local again, why = Decide.PostPrice(post, id, m.other, m.kept)
         if not again then return nil, "undercut, but " .. why end
         -- "Post at normal" can ask as much as now: nothing gained.
         if again >= unit then return nil, "undercut, but it would be posted at " .. money(again) .. " again" end
