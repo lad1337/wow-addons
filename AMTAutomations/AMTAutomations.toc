@@ -15,3 +15,4 @@ Decide.lua
 Engine.lua
 UI.lua
 Options.lua
+Chat.lua

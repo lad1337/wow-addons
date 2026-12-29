@@ -9,6 +9,7 @@
 --   Engine.lua   a run: looks items up, builds the list, does one action per press
 --   UI.lua       the Automations tab in AMT's window
 --   Options.lua  settings page
+--   Chat.lua     hides "Auction created." when AMT says what was posted
 --
 -- The game allows one post, cancel or purchase per key press or click, so
 -- nothing here acts by itself: a run works out the actions and each press of
@@ -31,6 +32,7 @@ ns.DEFAULTS = {
     reserve = "",        -- gold a purchase never goes below ("" = none)
     notice = true,       -- a chat line with what there is to do when the AH opens
     autoRun = false,     -- start checking by itself when the AH opens
+    hideCreated = true,  -- no "Auction created." for posts AMT reports itself
     showSkipped = false, -- list items the rules leave alone, with the reason
 }
 

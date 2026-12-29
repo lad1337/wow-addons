@@ -78,6 +78,8 @@ local function CreatePanel()
     Check(y, "notice", "Say in chat how much there is to do", "One line when you open the auction house, worked out from saved prices. Only when there is something to do.")
     y = y - 26
     Check(y, "autoRun", "Start checking prices right away", "As if you pressed Start. Posting, cancelling and buying still wait for your button presses.")
+    y = y - 26
+    Check(y, "hideCreated", "Hide \"Auction created.\" in chat", "The game repeats it for every single item. Only hidden for posts Advanced Market Tool reports itself (\"Posted 12x ...\"); auctions from other windows still show it.")
 
     y = y - 46
     Label(x, y, "The \"Do next\" button", "GameFontNormal")

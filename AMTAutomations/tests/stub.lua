@@ -132,6 +132,7 @@ function GetMoney() return World.money end
 NUM_BAG_SLOTS = 4
 Enum = { AuctionHouseSortOrder = { Price = 0, Name = 1 }, ItemCommodityStatus = { Commodity = 2 }, AuctionHouseFilter = {} }
 ERR_AUCTION_SOLD_S = "A buyer has been found for your auction of %s."
+ERR_AUCTION_STARTED = "Auction created."
 local function info(id) return World.items[type(id) == "string" and (tonumber(id:match("item:(%d+)")) or tonumber(id)) or id] end
 local function link(id) return "|cffffffff|Hitem:" .. id .. "::::::0:|h[" .. (World.items[id] and World.items[id].name or id) .. "]|h|r" end
 World.Link = link

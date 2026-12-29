@@ -113,7 +113,7 @@ TradeSkillMaster-style groups and operations for Advanced Market Tool, in an "Au
 <i>buy</i> (everything under a price, until you have enough). Subgroups use their parent's rules unless they have their own. Prices are
 expressions such as <code>max(70% avg7, 120% vendorsell)</code>. At the auction house it looks the prices up, lists what to do and why, and each press of one
 button (or key) does the next thing: the game takes one action per press. Never posts under vendor price; budget and gold reserve for buying.
-Preview shows what it would do anywhere.<br>
+Preview shows what it would do anywhere. Hides the game's repeated "Auction created." chat line when AMT reports the post itself.<br>
 <sub>Setup: <code>/auto</code> · <code>/auto preview|groups|options|help</code> · key binding "Do next" or <code>/click AMTAutomationsGoButton</code> · needs AdvancedMarketTool · tests outside the game: <code>tests\run.ps1</code></sub>
 </td>
 </tr>

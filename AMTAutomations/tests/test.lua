@@ -267,6 +267,20 @@ test("run: post", function()
     check("nothing more", calls("post"), 3)
 end)
 
+test("chat: auction created", function()
+    reset()
+    group("Cloth", { LINEN })
+    World.bags = { { id = LINEN, n = 5 } }
+    play()
+    check("AMT says it", ns.HideCreated(ERR_AUCTION_STARTED), true)
+    check("other lines", ns.HideCreated("Auction cancelled."), false)
+    ns.Set("hideCreated", false) check("off", ns.HideCreated(ERR_AUCTION_STARTED), false)
+    ns.Set("hideCreated", nil)
+    World.bags = { { id = LINEN, n = 5 } }
+    C_AuctionHouse.PostItem({ slot = 1 }, 2, 1, nil, 100) World.Wait(3)
+    check("another window", ns.HideCreated(ERR_AUCTION_STARTED), false)
+end)
+
 test("run: cap, confirm, refusal", function()
     reset()
     group("Cloth", { LINEN }, { post = { cap = 12 } })
