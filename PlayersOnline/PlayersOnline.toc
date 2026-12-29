@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: Players Online
+## Notes: A small label showing how busy it is online compared with usual, from a few small /who searches. Drag it anywhere. /online
+## Version: 1.0
+## IconTexture: Interface\AddOns\PlayersOnline\img\icon
+## OptionalDeps: AuctionPulse
+## SavedVariables: PlayersOnlineDB
+## AddonCompartmentFunc: PlayersOnline_OnAddonCompartmentClick
+
+PlayersOnline.lua
+Count.lua
+Options.lua
