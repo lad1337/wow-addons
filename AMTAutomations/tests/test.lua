@@ -243,6 +243,55 @@ test("cheap ones sell while buying", function()
     check("gone: left alone", buyRow().status, "skip")
 end)
 
+test("presses aren't swallowed by lookups", function()
+    reset()
+    local ids = {}
+    for i = 1, 24 do
+        local id = 5000 + i
+        ids[i] = id
+        World.items[id] = { id = id, name = "Piece " .. i, vendor = 5, single = true, stack = 1, class = "Armor", sub = "Cloth", quality = 2 }
+        price(id, 1000)
+        World.ah[id] = { { id = i, u = 900, n = 1 } }
+        World.bags[i] = { id = id, n = 1 }
+    end
+    group("Pieces", ids)
+    World.latency = 1
+    local function posts()
+        local n = 0
+        for _, c in ipairs(World.calls) do if c[1] == "post" then n = n + 1 end end
+        return n
+    end
+    E:Start() World.Wait(18)
+    local lost = 0
+    for _ = 1, 100 do
+        local _, on = E:GoText()
+        if on and E.state == "run" then
+            local n = posts()
+            E:Go()
+            if posts() == n then lost = lost + 1 end
+        end
+        World.Wait(2.5)
+    end
+    check("all posted", posts(), 24)
+    check("no press lost", lost, 0)
+    -- Another scan has the auction house: the button says so.
+    reset()
+    World.bags = { { id = LINEN, n = 5 } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 10 } }
+    group("Cloth", { LINEN })
+    E:Start() World.Wait(4)
+    local was = MR.Scanner.state
+    MR.Scanner.state = "waiting"
+    local text, on = E:GoText()
+    has("says it waits", text, "scan") check("can't be pressed", on, false)
+    MR.Scanner.state = was
+    text, on = E:GoText()
+    has("back again", text, "Post Linen") check("can be pressed", on, true)
+    E:Stop()
+    World.latency = 0.3
+    for _, id in ipairs(ids) do World.items[id] = nil end
+end)
+
 test("import", function()
     reset()
     MR.db.postRules = nil

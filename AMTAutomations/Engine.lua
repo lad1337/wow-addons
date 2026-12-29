@@ -13,14 +13,13 @@ local AH = C_AuctionHouse
 local Engine = { rows = {}, state = "idle", spent = 0 } -- idle, collect, run, done, preview
 ns.Engine = Engine
 
-Engine.LOOKAHEAD = 10       -- actions ready before lookups pause
+Engine.BATCH = 5            -- lookups in a row, or actions ready, before it's your turn
 Engine.LOOKUP_TIMEOUT = 18  -- AMT asks 3 times, 5 seconds each
 Engine.FRESH = { post = 90, cancel = 90, buy = 45 } -- seconds a lookup is good for
 Engine.MAX_FOUND = 100      -- most items a filter's buy rule looks up in one run
 Engine.CANCEL_WAIT = 6
 Engine.SAVED_FRESH = 600    -- a saved price this new can rule out a purchase by itself
 Engine.FRAME_MS = 6
-Engine.HOLD = 2             -- seconds lookups wait after a press while there is something to do
 local TICK = 0.2
 local KIND_ORDER = { cancel = 1, post = 2, buy = 3 }
 
@@ -451,7 +450,7 @@ local settle -- below
 
 function Engine:Stop()
     if self.ticker then self.ticker:Cancel() self.ticker = nil end
-    self.token, self.looking, self.onOwned, self.queue = nil, nil, nil, {}
+    self.token, self.looking, self.onOwned, self.queue, self.filling = nil, nil, nil, {}, nil
     local cur = self.current
     if cur and cur.row.status == "confirm" then
         if cur.row.kind == "post" then Trade:CancelPost() else Trade:CancelPurchase() end
@@ -521,6 +520,7 @@ end
 local function recheck(self, w)
     for i = #self.queue, 1, -1 do if self.queue[i] == w then table.remove(self.queue, i) end end
     table.insert(self.queue, 1, w)
+    w.again = true -- doesn't wait for the next batch
     setRows(w, OPEN, "wait")
     changed()
 end
@@ -564,12 +564,20 @@ function Engine:Tick()
         end
         return
     end
-    -- While you are pressing, searches would only keep the auction house busy.
     local ready = nextReady(self)
-    if ready and not stale(ready) and self.pressed and GetTime() - self.pressed < Engine.HOLD then return end
     if otherBusy() then return end
     if ready and stale(ready) then return recheck(self, ready.w) end
-    if #self.queue > 0 and self:Counts().ready < Engine.LOOKAHEAD then
+    -- In batches: a press can do nothing while a lookup is under way, so one
+    -- after every action would swallow every few presses. The button waits for a
+    -- batch, then nothing gets in its way. A purchase can't wait: others want it.
+    if not ready then
+        if not self.filling then self.filling, self.looked = true, 0 end
+    elseif #self.queue == 0 or ready.kind == "buy" or self.looked >= Engine.BATCH or self:Counts().ready >= Engine.BATCH then
+        self.filling = false
+    end
+    local w = self.queue[1]
+    if w and (self.filling or w.again) then
+        w.again, self.looked = nil, (self.looked or 0) + 1
         return lookUp(self, table.remove(self.queue, 1))
     end
     if #self.queue == 0 and not ready then
@@ -700,8 +708,7 @@ function Engine:Go()
     end
     local row = nextReady(self)
     if not row then return end
-    self.pressed = GetTime()
-    if self.looking or Trade.posting or Trade.buying or not Trade:Ready() then return changed() end
+    if self.looking or self.filling or Trade.posting or Trade.buying or not Trade:Ready() then return changed() end
     if stale(row) then return recheck(self, row.w) end
     ACT[row.kind](self, row)
     changed()
@@ -726,11 +733,14 @@ function Engine:GoText()
     if self.state ~= "run" then return "Start", true end
     local cur = self.current
     local row = cur and cur.row or nextReady(self)
+    if not cur and MR.Scanner.state == "waiting" then return "Waiting for an auction house scan...", false end
     if not row then return "Checking prices...", false end
-    if not cur and self.looking and self.pressed and GetTime() - self.pressed < Engine.HOLD then
-        return "One moment, then press again", true
-    end
     if cur and row.status == "busy" then return "One moment...", false end
+    -- Say so when a press would do nothing.
+    if not cur then
+        if self.looking or self.filling then return "Checking prices... (" .. self:Counts().ready .. " ready)", false end
+        if Trade.posting or Trade.buying or not Trade:Ready() then return "One moment...", false end
+    end
     local qty, price = row.qty, row.price
     if row.kind == "post" then
         qty = row.post.count == 1 and row.post.last or row.post.qty
@@ -852,7 +862,7 @@ MR:RegisterCallback("HOUSE_CHANGED", function()
 end)
 
 MR:On("AUCTION_HOUSE_CLOSED", function()
-    Engine.current, Engine.pressed = nil, nil
+    Engine.current = nil
     if Engine:Active() then Engine:Stop() end
     Engine.spent, Engine.cancelled, Engine.visit = 0, 0, nil
     changed()
