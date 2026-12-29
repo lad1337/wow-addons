@@ -7,6 +7,7 @@
 --   Groups.lua   groups, their items, filters and rules
 --   Decide.lua   what a rule says to do, from prices and listings (no game calls)
 --   Engine.lua   a run: looks items up, builds the list, does one action per press
+--   Sellers.lua  who else sells what we sell
 --   UI.lua       the Automations tab in AMT's window
 --   Options.lua  settings page
 --   Chat.lua     hides "Auction created." when AMT says what was posted
@@ -49,7 +50,7 @@ function ns.Set(key, value)
     ns.Fire("SETTINGS")
 end
 
--- Our own small message bus: GROUPS, RUN, SETTINGS, LOG.
+-- Our own small message bus: GROUPS, RUN, SETTINGS, LOG, SELLERS.
 local listeners = {}
 function ns.On(name, fn)
     listeners[name] = listeners[name] or {}
@@ -85,7 +86,9 @@ function ns.InitDB()
     db.groups = type(db.groups) == "table" and db.groups or {}
     db.nextID = db.nextID or 1
     db.log = type(db.log) == "table" and db.log or {}
+    db.sellers = type(db.sellers) == "table" and db.sellers or {}
     ns.db = db
+    ns.Sellers:Clean()
 end
 
 ---------------------------------------------------------------------------
@@ -118,10 +121,13 @@ SlashCmdList.AMTAUTOMATIONS = function(msg)
         ns.Engine:Preview()
     elseif msg == "groups" then
         ns.OpenUI("groups")
+    elseif msg == "sellers" then
+        ns.OpenUI("sellers")
     elseif msg == "help" then
         ns.Print("/auto - the Automations tab")
         ns.Print("/auto preview - what the rules would do with saved prices (works away from the auction house)")
         ns.Print("/auto groups - your groups and their rules")
+        ns.Print("/auto sellers - who else sells what you sell")
         ns.Print("/auto options - settings")
         ns.Print("A key or the mouse wheel for \"Do next\": Key Bindings > AMT Automations, or a macro with /click AMTAutomationsGoButton")
     else

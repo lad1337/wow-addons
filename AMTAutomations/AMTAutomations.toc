@@ -13,6 +13,7 @@ Price.lua
 Groups.lua
 Decide.lua
 Engine.lua
+Sellers.lua
 UI.lua
 Options.lua
 Chat.lua

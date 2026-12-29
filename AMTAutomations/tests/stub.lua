@@ -178,7 +178,7 @@ function AH.SendSearchQuery(key)
     answer(function()
         if World.silent then return end
         local rows = {}
-        for _, l in ipairs(World.ah[id] or {}) do rows[#rows + 1] = { auctionID = l.id, unit = l.u, n = l.n, own = false } end
+        for _, l in ipairs(World.ah[id] or {}) do rows[#rows + 1] = { auctionID = l.id, unit = l.u, n = l.n, own = false, by = l.by } end
         for _, a in ipairs(World.owned) do if a.id == id then rows[#rows + 1] = { auctionID = a.auctionID, unit = a.u, n = a.n, own = true } end end
         if World.emptyOnce then rows, World.emptyOnce = {}, World.emptyOnce > 1 and World.emptyOnce - 1 or nil end
         table.sort(rows, function(a, b) return a.unit < b.unit end)
@@ -190,13 +190,13 @@ function AH.GetNumCommoditySearchResults(id) return #(results[id] or {}) end
 function AH.HasFullCommoditySearchResults() return true end
 function AH.GetCommoditySearchResultInfo(id, i)
     local r = results[id][i]
-    return { auctionID = r.auctionID, unitPrice = r.unit, quantity = r.n, numOwnerItems = r.own and r.n or 0, containsOwnerItem = r.own }
+    return { auctionID = r.auctionID, unitPrice = r.unit, quantity = r.n, numOwnerItems = r.own and r.n or 0, containsOwnerItem = r.own, owners = r.own and { "player" } or r.by or {} }
 end
 function AH.GetNumItemSearchResults(key) return #(results[key.itemID] or {}) end
 function AH.HasFullItemSearchResults() return true end
 function AH.GetItemSearchResultInfo(key, i)
     local r = results[key.itemID][i]
-    return { auctionID = r.auctionID, buyoutAmount = r.unit, quantity = r.n, containsOwnerItem = r.own, itemLink = link(key.itemID) }
+    return { auctionID = r.auctionID, buyoutAmount = r.unit, quantity = r.n, containsOwnerItem = r.own, itemLink = link(key.itemID), owners = r.own and { "player" } or r.by or {} }
 end
 function AH.QueryOwnedAuctions() answer(function() World.Event("OWNED_AUCTIONS_UPDATED") end) end
 function AH.GetNumOwnedAuctions() return #World.owned end

@@ -118,6 +118,16 @@ return function(t)
     has("finished", run.status:GetText(), "Finished")
     host:Show("history") settle()
     check("history", host.views.history.list.data[1].id, LINEN)
+    ns.db.sellers = {} ns.Sellers.rows, ns.Sellers.named = 94, 0
+    host:Show("sellers") settle()
+    has("says there are no names", host.views.sellers.list.empty:GetText(), "none with a name")
+    ns.Sellers:Look(LINEN, { { unit = 90, qty = 5, auctionID = 1, own = true }, { unit = 90, qty = 5, auctionID = 2, owners = { "Ann" } } })
+    settle()
+    local ann = host.views.sellers.list.rows[1]
+    has("matched", ann.what:GetText(), "matched you 1x")
+    ann.__s.OnEnter(ann)
+    ann:Click("RightButton") settle()
+    check("forgotten", ns.db.sellers.Ann, nil)
     -- Leaving one out
     host:Show("run")
     World.bags = { { id = LINEN, n = 3 } }

@@ -472,6 +472,36 @@ test("run: careful", function()
     check("nothing sent", calls("post"), 0)
 end)
 
+test("sellers", function()
+    reset()
+    ns.db.sellers = {}
+    group("Swords", { SWORD })
+    local S = ns.Sellers
+    local function look() MR.Trade:Search(SWORD, function() end) World.Wait(3) end
+    World.owned = { { auctionID = 50, id = SWORD, n = 1, u = 5000 }, { auctionID = 51, id = SWORD, n = 1, u = 5000 } }
+    World.ah[SWORD] = { { id = 10, u = 5000, n = 2, by = { "Old" } }, { id = 60, u = 5000, n = 3, by = { "Copy" } }, { id = 61, u = 5000, n = 1, by = { "Copy" } },
+        { id = 62, u = 4999, n = 1, by = { "Low" } }, { id = 63, u = 6000, n = 1, by = { "High" } }, { id = 64, u = 6000, n = 1 } }
+    look()
+    local all = ns.db.sellers
+    check("was there before us", all.Old.same, 0)
+    check("one answer", all.Copy.same, 1) check("not under", all.Copy.under, 0)
+    check("listed", all.Copy.items[SWORD].n, 4)
+    check("undercut", all.Low.under, 1) check("dearer", all.High.same + all.High.under, 0)
+    check("not us", all.player, nil)
+    check("cheapest", S:Cheapest(SWORD), "Low")
+    look()
+    check("counted once", all.Copy.same, 1)
+    World.ah[SWORD] = { { id = 70, u = 5000, n = 4, by = { "Copy" } } }
+    look()
+    check("again", all.Copy.same, 2) check("gone now", all.Low.items[SWORD].n, 0)
+    check("worst first", S:List()[1].name, "Copy")
+    World.ah[WOOL] = { { id = 71, u = 300, n = 4, by = { "Other" } } }
+    MR.Trade:Search(WOOL, function() end) World.Wait(3)
+    check("not something we sell", all.Other, nil)
+    all.Low.last = time() - 100 * 86400
+    S:Clean() check("forgotten", all.Low, nil) check("kept", all.Copy ~= nil, true)
+end)
+
 test("preview", function()
     reset()
     World.Event("AUCTION_HOUSE_CLOSED") World.open = false

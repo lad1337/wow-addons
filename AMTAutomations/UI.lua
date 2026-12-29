@@ -1,4 +1,4 @@
--- The Automations tab in Advanced Market Tool's window: Run, Groups, History.
+-- The Automations tab in Advanced Market Tool's window: Run, Groups, Sellers, History.
 -- With AMT's "Default Style AH" that window only shows its settings, so the
 -- same views then open in a window of their own.
 local ADDON_NAME, ns = ...
@@ -215,6 +215,8 @@ local function runView(parent)
             GameTooltip:AddLine(" ")
             if g then GameTooltip:AddLine("Group: " .. Groups:Path(g), 0.8, 0.8, 0.8) end
             if r.reason then GameTooltip:AddLine(r.reason, 1, 1, 1, true) end
+            local who, at = ns.Sellers:Cheapest(r.id)
+            if who then GameTooltip:AddLine("Cheapest other seller at " .. MR.Money(at) .. ": " .. who, 0.8, 0.8, 0.8, true) end
             if Engine:CanLeaveOut(r) then GameTooltip:AddLine("Right-click: leave it out of this run", 0.6, 0.6, 0.6) end
             GameTooltip:Show()
         end,
@@ -910,7 +912,82 @@ local function historyView(parent)
 end
 
 ---------------------------------------------------------------------------
--- The three together, in AMT's tab or our own window
+-- Sellers
+---------------------------------------------------------------------------
+local function sellersView(parent)
+    local Sellers = ns.Sellers
+    local view = CreateFrame("Frame", nil, parent)
+    view:SetAllPoints()
+    local sum = UI.Text(view, 12, C.text2)
+    sum:SetPoint("TOPLEFT", 2, -4)
+    sum:SetPoint("RIGHT", view, "RIGHT", -4, 0)
+    view.sum = sum
+    local list = UI.List(view, {
+        rowHeight = 24,
+        createRow = function(row)
+            row.when = UI.Text(row, 11, C.muted, "RIGHT")
+            row.when:SetPoint("RIGHT", -8, 0)
+            row.when:SetWidth(130)
+            row.name = UI.Text(row, 12, C.text)
+            row.name:SetPoint("LEFT", 8, 0)
+            row.name:SetWidth(210)
+            row.has = UI.Text(row, 12, C.text2)
+            row.has:SetPoint("LEFT", row.name, "RIGHT", 8, 0)
+            row.has:SetWidth(230)
+            row.what = UI.Text(row, 12, C.text2)
+            row.what:SetPoint("LEFT", row.has, "RIGHT", 8, 0)
+            row.what:SetPoint("RIGHT", row.when, "LEFT", -8, 0)
+        end,
+        updateRow = function(row, r)
+            row.name:SetText(r.name)
+            row.has:SetText(plural(r.items, "item") .. " of yours, " .. (r.n > 0 and MR.Commas(r.n) .. " listed" or "none listed now"))
+            local parts = {}
+            if r.e.same > 0 then parts[#parts + 1] = "matched you " .. r.e.same .. "x" end
+            if r.e.under > 0 then parts[#parts + 1] = "undercut you " .. r.e.under .. "x" end
+            row.what:SetText(table.concat(parts, ", "))
+            row.when:SetText("seen " .. MR.Ago(r.e.last))
+        end,
+        onClick = function(r, button) if button == "RightButton" then Sellers:Forget(r.name) end end,
+        onEnter = function(r, row)
+            GameTooltip:SetOwner(row, "ANCHOR_CURSOR_RIGHT", 16, -8)
+            GameTooltip:AddLine(r.name)
+            GameTooltip:AddLine("First seen " .. MR.Ago(r.e.first), 0.6, 0.6, 0.6)
+            local ids = {}
+            for id in pairs(r.e.items) do ids[#ids + 1] = id end
+            table.sort(ids, function(a, b)
+                local x, y = r.e.items[a], r.e.items[b]
+                if x.last ~= y.last then return x.last > y.last end
+                return a < b
+            end)
+            for i, id in ipairs(ids) do
+                if i > 15 then GameTooltip:AddLine("and " .. (#ids - 15) .. " more", 0.6, 0.6, 0.6) break end
+                local it = r.e.items[id]
+                GameTooltip:AddDoubleLine((coloredName(id)), (it.n or 0) > 0 and (it.n .. " from " .. MR.Money(it.unit, true)) or "none now", 1, 1, 1, 1, 1, 1)
+            end
+            GameTooltip:AddLine("Right-click: forget this seller", 0.6, 0.6, 0.6)
+            GameTooltip:Show()
+        end,
+    })
+    list:SetPoint("TOPLEFT", 0, -28 * K())
+    list:SetPoint("BOTTOMRIGHT")
+    list.empty:SetWidth(460)
+    view.list = list
+
+    function view:Refresh()
+        local data = Sellers:List()
+        sum:SetText(plural(#data, "seller") .. " of the same items as you, noted whenever prices are looked up. \"Matched\" and \"undercut\": a new auction at your price, or under it.")
+        if Sellers.rows > 0 and Sellers.named == 0 then
+            list.empty:SetText("The game doesn't say who sells these: " .. plural(Sellers.rows, "listing") .. " looked at, none with a name.")
+        else
+            list.empty:SetText("No one yet.\n\nFilled in when prices are looked up at the auction house for items you have listed or that a post rule covers: press Start, or open one in Browse.")
+        end
+        list:SetData(data)
+    end
+    return view
+end
+
+---------------------------------------------------------------------------
+-- All of them together, in AMT's tab or our own window
 ---------------------------------------------------------------------------
 local hosts = {}
 
@@ -919,7 +996,7 @@ local function build(frame)
     hosts[#hosts + 1] = host
     frame.auto = host
     host.frame = frame
-    local pick = UI.Segmented(frame, { { label = "Run", value = "run" }, { label = "Groups", value = "groups" }, { label = "History", value = "history" } },
+    local pick = UI.Segmented(frame, { { label = "Run", value = "run" }, { label = "Groups", value = "groups" }, { label = "Sellers", value = "sellers" }, { label = "History", value = "history" } },
         function() return host.view end, function(v) host:Show(v) end, 96)
     pick:SetPoint("TOPLEFT")
     local options = UI.Button(frame, "Settings", 84, 22, "ghost")
@@ -928,7 +1005,7 @@ local function build(frame)
     local area = CreateFrame("Frame", nil, frame)
     area:SetPoint("TOPLEFT", 0, -34)
     area:SetPoint("BOTTOMRIGHT")
-    local make = { run = runView, groups = groupsView, history = historyView }
+    local make = { run = runView, groups = groupsView, sellers = sellersView, history = historyView }
 
     function host:Show(v)
         if v then self.view = v end
@@ -965,6 +1042,7 @@ end
 ns.On("RUN", function() update("run") end)
 ns.On("SETTINGS", function() update("run") end)
 ns.On("GROUPS", function() update("groups", "run") end)
+ns.On("SELLERS", function() update("sellers") end)
 ns.On("LOG", function() update("history") end)
 MR:RegisterCallback("AH_STATE", function() update("run") end)
 
@@ -1012,7 +1090,7 @@ local function ownWindow()
     return f
 end
 
--- view: "run", "groups", "history", or nil for the one open last.
+-- view: "run", "groups", "sellers", "history", or nil for the one open last.
 function ns.OpenUI(view)
     if not MR.db or not ns.db then return end
     if MR.DefaultAH and MR.DefaultAH:Active() then
