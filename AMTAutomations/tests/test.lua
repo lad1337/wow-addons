@@ -190,6 +190,7 @@ test("post price", function()
     r.below = "normal" check("at normal", D.PostPrice(r, LINEN, 60), 100)
     check("just over min", D.PostPrice(r, LINEN, 70), 70)
     r.undercut = "10%" check("share", D.PostPrice(r, LINEN, 100), 90)
+    has("says by how much", select(2, D.PostPrice(r, LINEN, 100)), "undercuts " .. MR.Money(100) .. " by " .. MR.Money(10))
     check("own is cheapest", D.PostPrice(r, LINEN, 100, 96), 96)
     r.undercut = "2c"
     check("tied, same", D.PostPrice(r, LINEN, 95, 95), 95)

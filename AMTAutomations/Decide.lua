@@ -69,7 +69,8 @@ function Decide.PostPrice(r, id, other, mine)
     if p > high then return up(high), "maximum price (cheapest is " .. money(other) .. ")" end
     if p < low then return up(low), "minimum price (cheapest is " .. money(other) .. ")" end
     p = up(p)
-    return p, "undercuts " .. money(other)
+    local by = whole(other) - p
+    return p, "undercuts " .. money(other) .. (by > 0 and " by " .. money(by) or "")
 end
 
 -- have: in the bags; listed: how many we have on the auction house.
