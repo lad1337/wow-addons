@@ -72,6 +72,26 @@ end
 -- Bags, bank and bought ones still in the mail.
 local function haveAll(id) return MR.Ledger.HaveCount(id) + MR.Ledger:InMail(id) end
 
+-- What cancelling an auction loses: AMT notes each deposit when posting, by the
+-- item's name. Else what the game asks for one like it now (only for what
+-- stacks: the rest would have to be in the bags). nil = not known.
+local function depositOf(id, qty, duration)
+    local store = MR.Ledger.Store()
+    local name = MR.Ledger.NameOf(id)
+    local sum, n = 0, 0
+    for _, e in ipairs(store and name and store.deps[name] or {}) do
+        local left, each = e.left or e.q or 1, e.d / math.max(1, e.q or 1)
+        if left == qty then return math.floor(each * qty + 0.5) end
+        sum, n = sum + each * left, n + left
+    end
+    if n > 0 then return math.floor(sum / n * qty + 0.5) end
+    local info = MR.ItemInfo(id)
+    if info and (info.maxStack or 1) > 1 and Trade:Available() and AH.CalculateCommodityDeposit then
+        local ok, v = pcall(AH.CalculateCommodityDeposit, id, duration, qty)
+        if ok and type(v) == "number" and not MR.IsSecret(v) then return v end
+    end
+end
+
 -- The most the next purchase may cost.
 function Engine:Purse()
     local purse = GetMoney() or 0
@@ -291,7 +311,10 @@ local function decide(self, w, ready)
     if w.cancel then
         local rule = ruleFor(id, "cancel")
         m.ours = 0
-        for _, a in ipairs(w.cancel) do m.ours = m.ours + a.qty end
+        for _, a in ipairs(w.cancel) do
+            m.ours = m.ours + a.qty
+            a.deposit = depositOf(id, a.qty, post and post.duration or 2)
+        end
         -- Ours that nobody undercuts and that stay up.
         m.kept = nil
         local kept
@@ -312,7 +335,7 @@ local function decide(self, w, ready)
                 local yes, no
                 if rule then yes, no = Decide.Cancel(rule, post, id, m, a) else no = "no cancel rule any more" end
                 local row = put(self, w, key, "cancel", yes and ready or "skip", yes or no)
-                row.auctionID, row.qty, row.price = a.auctionID, a.qty, a.unit
+                row.auctionID, row.qty, row.price, row.deposit = a.auctionID, a.qty, a.unit, a.deposit
                 if yes and not row.left then going[a.auctionID] = true end
             end
         end
@@ -850,6 +873,7 @@ MR:On("AUCTION_CANCELED", function(auctionID)
     if type(auctionID) == "number" and auctionID ~= 0 and auctionID ~= row.auctionID then return end
     ns.Log("cancel", row.id, row.qty, row.price)
     Engine.cancelled = (Engine.cancelled or 0) + 1
+    Engine.lost = (Engine.lost or 0) + (row.deposit or 0)
     settle(Engine, "done", "cancelled - it's on its way to your mailbox")
 end)
 
@@ -864,7 +888,7 @@ end)
 MR:On("AUCTION_HOUSE_CLOSED", function()
     Engine.current = nil
     if Engine:Active() then Engine:Stop() end
-    Engine.spent, Engine.cancelled, Engine.visit = 0, 0, nil
+    Engine.spent, Engine.cancelled, Engine.lost, Engine.visit = 0, 0, 0, nil
     changed()
 end)
 

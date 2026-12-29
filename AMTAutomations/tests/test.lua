@@ -663,6 +663,40 @@ test("sellers", function()
     S:Clean() check("forgotten", all.Low, nil) check("kept", all.Copy ~= nil, true)
 end)
 
+test("deposit of a cancel", function()
+    local p, r = G:Fresh("post"), G:Fresh("cancel")
+    local function a(d) return { unit = 100, qty = 5, left = 9999, deposit = d } end
+    has("said", D.Cancel(r, p, LINEN, { other = 90 }, a(40)), "loses the " .. MR.Money(40) .. " deposit")
+    check("none, not said", D.Cancel(r, p, LINEN, { other = 90 }, a(0)):find("deposit"), nil)
+    check("not known, no limit", D.Cancel(r, p, LINEN, { other = 90 }, a()) ~= nil, true)
+    r.fee = "5%" -- of 5s for all five: 25c
+    check("at the limit", D.Cancel(r, p, LINEN, { other = 90 }, a(25)) ~= nil, true)
+    local yes, why = D.Cancel(r, p, LINEN, { other = 90 }, a(26))
+    check("over the limit", yes, nil) has("why", why, "it would lose the " .. MR.Money(26))
+    yes, why = D.Cancel(r, p, LINEN, { other = 90 }, a())
+    check("not known", yes, nil) has("why not known", why, "deposit isn't known")
+    r.fee = "30c" check("an amount", D.Cancel(r, p, LINEN, { other = 90 }, a(30)) ~= nil, true)
+    r.fee = "nonsense" check("unreadable cancels nothing", D.Cancel(r, p, LINEN, { other = 90 }, a(1)), nil)
+    r.fee, r.undercut, r.higher = "5%", false, true
+    check("also to ask more", D.Cancel(r, p, LINEN, { other = 190 }, a(26)), nil)
+    r.fee = nil check("older rule", D.Cancel(r, p, LINEN, { other = 190 }, a(26)) ~= nil, true)
+
+    reset()
+    group("Cloth", { LINEN, WOOL }, { post = {}, cancel = { fee = "10%" } })
+    World.owned = { { auctionID = 50, id = LINEN, n = 5, u = 100 }, { auctionID = 51, id = LINEN, n = 10, u = 100 }, { auctionID = 52, id = WOOL, n = 1, u = 300 } }
+    World.ah[LINEN], World.ah[WOOL] = { { u = 95, n = 50 } }, { { u = 290, n = 50 } }
+    MR.Ledger:AddDeposit({ id = LINEN, qty = 5, deposit = 20 })
+    MR.Ledger:AddDeposit({ id = LINEN, qty = 10, deposit = 300 })
+    MR.Trade:QueryOwned() World.Wait(1)
+    play()
+    local by = {}
+    for _, x in ipairs(E.rows) do if x.kind == "cancel" then by[x.auctionID] = x end end
+    check("cheap one", by[50].status, "done") check("dear one stays", by[51].status, "skip")
+    check("noted when posting", by[51].deposit, 300)
+    check("else what the game asks now", by[52].deposit, 60) check("too much", by[52].status, "skip")
+    check("counted", E.lost, 20)
+end)
+
 test("preview", function()
     reset()
     World.Event("AUCTION_HOUSE_CLOSED") World.open = false

@@ -34,6 +34,7 @@ Groups.RULE = {
         by = "",          -- only when undercut by at least this much ("" = any)
         tied = false,     -- also when someone asks the same (newer auctions sell first)
         size = "",        -- only when at least this many are ahead of ours: "5", or "50%" of what we list ("" = any)
+        fee = "",         -- only when the deposit lost is at most this: "5%" of what the auction asks ("" = any)
         higher = false,   -- the post rule would now ask at least this much more
         higherBy = "20%",
         minLeft = 30,     -- minutes: auctions about to end are left alone

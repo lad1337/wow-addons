@@ -97,7 +97,6 @@ end
 -- m.kept: our cheapest auction that stays up (nil = none), which the post rule
 -- may want to match.
 -- m.ours: how many of it we have listed in all.
--- Returns reason (cancel it), or nil and why it stays.
 ---------------------------------------------------------------------------
 -- "5", or "50%" of ours. nil: can't be read.
 function Decide.Size(text, ours)
@@ -129,7 +128,7 @@ local function tooFew(r, m, unit)
     if n < least then return "only " .. n .. " ahead of your " .. (m.ours or 0) end
 end
 
-function Decide.Cancel(r, post, id, m, a)
+local function cancelWhy(r, post, id, m, a)
     if not a.unit then return nil, "has no buyout" end
     if a.hasBid then return nil, "someone has bid on it" end
     if a.left and a.left < (r.minLeft or 0) * 60 then return nil, "ends soon" end
@@ -177,6 +176,21 @@ function Decide.Cancel(r, post, id, m, a)
         end
     end
     return nil, stays
+end
+
+-- a.deposit: what cancelling it loses, all of it (nil = not known).
+-- Returns reason (cancel it), or nil and why it stays.
+function Decide.Cancel(r, post, id, m, a)
+    local yes, no = cancelWhy(r, post, id, m, a)
+    if not yes then return nil, no end
+    local lost = a.deposit
+    if ns.Trim(r.fee) ~= "" then
+        local most = Price.Amount(r.fee, id, whole(a.unit) * (a.qty or 1))
+        if not most then return nil, yes .. ", but how much deposit it may lose isn't known yet" end
+        if not lost then return nil, yes .. ", but its deposit isn't known" end
+        if lost > most then return nil, yes .. ", but it would lose the " .. money(lost) .. " deposit (at most " .. money(floor(most)) .. ")" end
+    end
+    return yes .. ((lost or 0) > 0 and ", loses the " .. money(lost) .. " deposit" or "")
 end
 
 ---------------------------------------------------------------------------

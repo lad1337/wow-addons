@@ -229,17 +229,26 @@ local function runView(parent)
     list.empty:SetWidth(460)
     view.list = list
 
+    -- Deposits that the cancels still to do would lose.
+    local function deposits()
+        local sum = 0
+        for _, r in ipairs(Engine.rows) do
+            if r.kind == "cancel" and (r.status == "ready" or r.status == "plan") then sum = sum + (r.deposit or 0) end
+        end
+        return sum > 0 and " (loses " .. MR.Money(sum) .. " in deposits)" or ""
+    end
     local function statusText()
         local c = Engine:Counts()
         local parts = {}
         local function add(n, what) if n > 0 then parts[#parts + 1] = MR.Commas(n) .. " " .. what end end
         if Engine.state == "preview" then
             if c.plan == 0 then return "Nothing to do with the prices you have saved." end
-            add(c.cancel, "to cancel") add(c.post, "to post") add(c.buy, "to buy")
+            add(c.cancel, "to cancel" .. deposits()) add(c.post, "to post") add(c.buy, "to buy")
             return "With saved prices: " .. table.concat(parts, ", ") .. ". The real run looks every price up first."
         end
-        add(c.ready, "ready") add(c.wait, "to check") add(c.done, "done") add(c.fail, "didn't work") add(c.skip, "left alone")
+        add(c.ready, "ready" .. deposits()) add(c.wait, "to check") add(c.done, "done") add(c.fail, "didn't work") add(c.skip, "left alone")
         if Engine.spent > 0 then parts[#parts + 1] = "spent " .. MR.Money(Engine.spent) end
+        if (Engine.lost or 0) > 0 then parts[#parts + 1] = "lost " .. MR.Money(Engine.lost) .. " in deposits" end
         if Engine.state == "done" and c.ready == 0 then
             local s = "Finished: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing to do")
             if (Engine.cancelled or 0) > 0 then s = s .. ". Cancelled items are in your mailbox: collect them and press Start to post them again" end
@@ -318,6 +327,7 @@ local PAGES = {
         { "amount", "by", "...by at least", "Smaller undercuts are left alone: an amount like 1s, or a share of your auction's price like 2%. Blank: cancel for any undercut, even 1c." },
         { "check", "tied", "...or at the same price", "Also when someone else asks exactly the same as you: of equal prices the newest auction sells first, so yours would wait. Posted again under them. Needs \"Cancel when undercut\" on and \"...by at least\" blank." },
         { "count", "size", "...if they sell at least", "Leaves yours up while only a few are ahead of them: they sell out soon. Counts everything others sell for less than your auction, and at the same price if that is ticked above.\n\nA number like 5, or a share of how many you have listed: with 10 listed, 50% means 5 and 100% means as many as you. Blank: any number." },
+        { "amount", "fee", "...if the deposit is at most", "Cancelling loses the auction's deposit. With this it stays up when that costs too much, whichever reason there is to cancel it: a share of what the whole auction asks, like 5%, or an amount like 50s for the whole auction. Stays up too when the deposit isn't known. Blank: cancel whatever it costs.\n\nThe list on Run shows what each one loses." },
         { "check", "higher", "Cancel to ask more", "When the post rule would now ask clearly more than your auction does." },
         { "amount", "higherBy", "...at least this much more", "An amount, or a share of your auction's price like 20%." },
         { "number", "minLeft", "Not in the last (minutes)", "Auctions that end this soon are left alone." },

@@ -317,3 +317,4 @@ do
         return f
     end
 end
+function AH.CalculateCommodityDeposit(id, duration, n) return World.items[id].vendor * n * duration end
