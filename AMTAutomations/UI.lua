@@ -312,6 +312,7 @@ local PAGES = {
         about = "Cancels your auctions so they can be posted again. The deposit is lost, and the items come back by mail.",
         { "check", "undercut", "Cancel when undercut", "When someone sells it for less, and the post rule would go under them. Stays up when the cheapest is under your minimum price." },
         { "amount", "by", "...by at least", "Smaller undercuts are left alone: an amount like 1s, or a share of your auction's price like 2%. Blank: cancel for any undercut, even 1c." },
+        { "check", "tied", "...or at the same price", "Also when someone else asks exactly the same as you: of equal prices the newest auction sells first, so yours would wait. Posted again under them. Needs \"Cancel when undercut\" on and \"...by at least\" blank." },
         { "check", "higher", "Cancel to ask more", "When the post rule would now ask clearly more than your auction does." },
         { "amount", "higherBy", "...at least this much more", "An amount, or a share of your auction's price like 20%." },
         { "number", "minLeft", "Not in the last (minutes)", "Auctions that end this soon are left alone." },

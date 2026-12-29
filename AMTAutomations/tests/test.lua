@@ -215,6 +215,16 @@ test("cancel", function()
     r.by = "10%" check("share", D.Cancel(r, p, LINEN, { other = 91 }, a), nil)
     r.by = "nonsense" check("unreadable cancels nothing", D.Cancel(r, p, LINEN, { other = 75 }, a), nil)
     r.by = nil check("older rule", D.Cancel(r, p, LINEN, { other = 99 }, a) ~= nil, true)
+    r.tied = true
+    has("tied", D.Cancel(r, p, LINEN, { other = 100 }, a), "next time " .. MR.Money(99))
+    check("tied, one of ours stays there", D.Cancel(r, p, LINEN, { other = 100, kept = 100 }, a), nil)
+    check("tied, not tied", D.Cancel(r, p, LINEN, { other = 101 }, a), nil)
+    check("tied, alone", D.Cancel(r, p, LINEN, {}, a), nil)
+    check("tied at the minimum", D.Cancel(r, p, LINEN, { other = 70 }, { unit = 70, qty = 5, left = 9999 }), nil)
+    check("tied under the minimum", D.Cancel(r, p, LINEN, { other = 60 }, { unit = 60, qty = 5, left = 9999 }), nil)
+    r.by = "2%" check("tied, least undercut set", D.Cancel(r, p, LINEN, { other = 100 }, a), nil)
+    r.by, r.undercut = "", false check("tied, undercut off", D.Cancel(r, p, LINEN, { other = 100 }, a), nil)
+    r.undercut, r.tied = true, nil
     check("bid", D.Cancel(r, p, LINEN, { other = 90 }, { unit = 100, qty = 5, hasBid = true }), nil)
     check("ends soon", D.Cancel(r, p, LINEN, { other = 90 }, { unit = 100, qty = 5, left = 60 }), nil)
     p.below = "normal"
@@ -289,6 +299,23 @@ test("run: cancel", function()
     check("done", row("cancel", LINEN).status, "done")
     has("reason", row("cancel", WOOL).reason, "still the cheapest")
     check("three left", #World.owned, 3)
+end)
+
+test("run: same price as someone else", function()
+    reset()
+    local g = group("Cloth", { LINEN })
+    World.owned = { { auctionID = 11, id = LINEN, n = 1, u = 95 }, { auctionID = 12, id = LINEN, n = 1, u = 95 } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 1 } }
+    play()
+    check("off: left alone", calls("cancel"), 0)
+    G:SetField(g, "cancel", "tied", true)
+    play()
+    check("both cancelled", calls("cancel"), 2)
+    World.bags = { { id = LINEN, n = 2 } }
+    play()
+    check("posted under them", World.owned[1].u, 94)
+    play()
+    check("then it stays", calls("cancel"), 2)
 end)
 
 test("run: tied with one of ours", function()

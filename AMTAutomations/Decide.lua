@@ -118,6 +118,20 @@ function Decide.Cancel(r, post, id, m, a)
         return "undercut at " .. money(m.other) .. ", next time " .. money(again)
     end
     if undercut then return nil, "undercut at " .. money(m.other) end
+    -- Same price as someone else: of equal prices the newest auction sells first.
+    local stays = m.other and "still the cheapest" or "no one else sells it"
+    if r.undercut and r.tied and m.other and whole(m.other) == unit then
+        local tie = "someone else asks the same"
+        if ns.Trim(r.by) ~= "" then
+            stays = tie .. ", but the rule only cancels when undercut by " .. ns.Trim(r.by)
+        elseif not post then
+            return tie
+        else
+            local again, why = Decide.PostPrice(post, id, m.other, m.kept)
+            if again and again < unit then return tie .. ", next time " .. money(again) end
+            stays = tie .. ", but " .. (again and "it would be posted at " .. money(again) .. " again" or why)
+        end
+    end
     if r.higher and post then
         local again = Decide.PostPrice(post, id, m.other, nil)
         local gain = Price.Amount(r.higherBy, id, unit)
@@ -125,7 +139,7 @@ function Decide.Cancel(r, post, id, m, a)
             return "could be " .. money(again) .. " now"
         end
     end
-    return nil, m.other and "still the cheapest" or "no one else sells it"
+    return nil, stays
 end
 
 ---------------------------------------------------------------------------
