@@ -56,7 +56,7 @@ end
 
 local function build()
     if index then return index end
-    index = { items = {}, children = {}, order = {}, filtered = {} }
+    index = { items = {}, children = {}, order = {}, rank = {}, filtered = {} }
     local all = groups()
     for id, g in pairs(all) do
         local parent = g.parent and all[g.parent] and g.parent or 0
@@ -67,13 +67,17 @@ local function build()
     local function walk(parent, depth)
         local list = index.children[parent]
         if not list then return end
+        -- Put in order by hand first; those that never were come after, A-Z.
         table.sort(list, function(a, b)
-            local x, y = all[a].name:lower(), all[b].name:lower()
+            local x, y = all[a].pos or math.huge, all[b].pos or math.huge
+            if x ~= y then return x < y end
+            x, y = all[a].name:lower(), all[b].name:lower()
             if x ~= y then return x < y end
             return a < b
         end)
         for _, id in ipairs(list) do
             index.order[#index.order + 1] = { id = id, depth = depth }
+            index.rank[id] = #index.order
             walk(id, depth + 1)
             if ns.Trim(all[id].filter) ~= "" then table.insert(index.filtered, id) end
         end
@@ -83,8 +87,10 @@ local function build()
 end
 
 function Groups:Get(id) return id and groups()[id] end
--- { { id, depth }, ... } as a tree, A-Z.
+-- { { id, depth }, ... } as a tree, in the order you gave it.
 function Groups:Tree() return build().order end
+-- Its place in that list; groups that are gone come last.
+function Groups:Rank(id) return id and build().rank[id] or math.huge end
 function Groups:Count() return #build().order end
 
 function Groups:New(name, parent)
@@ -132,7 +138,25 @@ end
 function Groups:Move(id, parent)
     local g = self:Get(id)
     if not g or (parent and (not self:Get(parent) or self:IsInside(parent, id))) then return false end
-    g.parent = parent
+    g.parent, g.pos = parent, nil
+    self:Changed()
+    return true
+end
+
+-- Next to another group ("before", "after") or "into" it. False when that would
+-- put a group inside itself.
+function Groups:Place(id, target, where)
+    if where == "into" then return target ~= nil and self:Move(id, target) end
+    local g, t = self:Get(id), self:Get(target)
+    if not g or not t or self:IsInside(target, id) then return false end
+    local list = {}
+    for _, other in ipairs(build().children[t.parent and self:Get(t.parent) and t.parent or 0]) do
+        if other == target and where == "before" then list[#list + 1] = id end
+        if other ~= id then list[#list + 1] = other end
+        if other == target and where == "after" then list[#list + 1] = id end
+    end
+    g.parent = t.parent
+    for n, other in ipairs(list) do self:Get(other).pos = n end
     self:Changed()
     return true
 end

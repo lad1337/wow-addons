@@ -51,6 +51,10 @@ function Frame:GetStringHeight() return 12 end
 function Frame:GetPoint() return "CENTER", nil, "CENTER", 0, 0 end
 function Frame:GetLeft() return 0 end
 function Frame:GetTop() return 0 end
+function Frame:GetEffectiveScale() return 1 end
+function GetCursorPosition() return World.cursor[1], World.cursor[2] end
+function IsMouseButtonDown() return World.mouseDown or false end
+World.cursor = { 0, 0 }
 function Frame:GetFrameLevel() return 1 end
 function Frame:SetFont() return true end
 function Frame:GetFont() return "x" end

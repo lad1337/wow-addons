@@ -164,6 +164,53 @@ test("groups", function()
     check("no group", G:Of(LINEN), nil)
 end)
 
+test("order of groups", function()
+    reset()
+    local function names()
+        local t = {}
+        for _, n in ipairs(G:Tree()) do t[#t + 1] = (">"):rep(n.depth) .. G:Get(n.id).name end
+        return table.concat(t, " ")
+    end
+    local c, a, b = G:New("C"), G:New("A"), G:New("B")
+    check("A-Z at first", names(), "A B C")
+    G:Place(c, a, "before") check("before", names(), "C A B")
+    G:Place(c, b, "after") check("after", names(), "A B C")
+    G:Place(c, a, "after") check("between", names(), "A C B")
+    G:Rename(c, "Z") check("a new name keeps its place", names(), "A Z B")
+    local n = G:New("0") check("new ones last", names(), "A Z B 0")
+    G:Place(n, a, "into") check("into", names(), "A >0 Z B")
+    check("not into itself", G:Place(a, n, "before"), false)
+    check("not next to itself", G:Place(a, a, "after"), false)
+    check("nothing changed", names(), "A >0 Z B")
+    local m = G:New("M", a)
+    G:Place(m, n, "before") check("among subgroups", names(), "A >M >0 Z B")
+    G:Place(m, b, "before") check("out of a group", names(), "A >0 Z M B")
+    check("rank", G:Rank(b), 5) check("rank of none", G:Rank(nil), math.huge)
+    G:SetFilter(b, "type: sword") G:SetFilter(c, "type: sword")
+    check("first filter wins", G:Of(SWORD), c)
+    G:Place(b, c, "before") check("and follows the order", G:Of(SWORD), b)
+end)
+
+test("a run goes by the order of groups", function()
+    reset()
+    local sell, buy = G:New("Sell"), G:New("Buy")
+    G:Assign(LINEN, sell) G:Assign(WOOL, buy)
+    G:SetMode(buy, "post", "off") G:SetMode(buy, "cancel", "off") G:SetMode(buy, "buy", "own")
+    G:SetField(buy, "buy", "max", "1g")
+    World.bags = { { id = LINEN, n = 3 } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 10 } }
+    World.ah[WOOL] = { { id = 2, u = 20, n = 5 } }
+    local function first()
+        World.open = true
+        E:Start() World.Wait(4)
+        local text = E:GoText()
+        E:Stop()
+        return text
+    end
+    G:Place(sell, buy, "before") has("posts first", first(), "Post Linen")
+    G:Place(buy, sell, "before") has("buys first", first(), "Buy Wool")
+end)
+
 test("import", function()
     reset()
     MR.db.postRules = nil

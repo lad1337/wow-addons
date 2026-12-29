@@ -94,8 +94,9 @@ end
 -- Rows: one line in the list. status: wait, check, ready, busy, confirm,
 -- done, skip, fail, plan (preview)
 ---------------------------------------------------------------------------
-local function addRow(self, kind, id, status, reason)
-    local row = { kind = kind, id = id, status = status, reason = reason, n = #self.rows + 1 }
+-- group: kept from the start, as a filter may let go of the item when its price changes.
+local function addRow(self, kind, id, status, reason, group)
+    local row = { kind = kind, id = id, status = status, reason = reason, n = #self.rows + 1, group = group or Groups:Of(id) }
     self.rows[#self.rows + 1] = row
     return row
 end
@@ -170,7 +171,7 @@ function Engine:Collect(live, what, token, done)
     local function item(id)
         local w = byID[id]
         if not w then
-            w = { id = id, rows = {} }
+            w = { id = id, rows = {}, group = Groups:Of(id) }
             byID[id] = w
             work[#work + 1] = w
         end
@@ -208,8 +209,10 @@ function Engine:Collect(live, what, token, done)
     end
     local function finish()
         table.sort(work, function(a, b)
-            local x = a.cancel and 1 or a.post and 2 or 3
-            local y = b.cancel and 1 or b.post and 2 or 3
+            local x, y = Groups:Rank(a.group), Groups:Rank(b.group)
+            if x ~= y then return x < y end
+            x = a.cancel and 1 or a.post and 2 or 3
+            y = b.cancel and 1 or b.post and 2 or 3
             if x ~= y then return x < y end
             if x == 3 then return a.order < b.order end
             local m, n = DB:Name(a.id) or "~", DB:Name(b.id) or "~"
@@ -246,7 +249,7 @@ end
 local function put(self, w, key, kind, status, reason)
     local row = w.rows[key]
     if not row then
-        row = addRow(self, kind, w.id, status, reason)
+        row = addRow(self, kind, w.id, status, reason, w.group)
         row.w = w
         w.rows[key] = row
     end
@@ -522,10 +525,19 @@ local function recheck(self, w)
     changed()
 end
 
+-- Group by group, in their order; cancel, post, buy within one. The list shows
+-- its lines the same way.
+function Engine.Before(a, b)
+    local x, y = Groups:Rank(a.group), Groups:Rank(b.group)
+    if x ~= y then return x < y end
+    if a.kind ~= b.kind then return KIND_ORDER[a.kind] < KIND_ORDER[b.kind] end
+    return a.n < b.n
+end
+
 local function nextReady(self)
     local best
     for _, r in ipairs(self.rows) do
-        if r.status == "ready" and (not best or KIND_ORDER[r.kind] < KIND_ORDER[best.kind]) then best = r end
+        if r.status == "ready" and (not best or Engine.Before(r, best)) then best = r end
     end
     return best
 end

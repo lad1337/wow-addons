@@ -133,7 +133,6 @@ local STATUS = {
     skip = { "left alone", C.muted }, fail = { "didn't work", { 0.9, 0.33, 0.29, 1 } }, plan = { "would do", C.accent },
 }
 local SHOW_ORDER = { confirm = 1, busy = 1, ready = 2, plan = 2, check = 3, wait = 4, fail = 5, done = 6, skip = 7 }
-local KIND_SORT = { cancel = 1, post = 2, buy = 3 }
 
 local function runView(parent)
     local view = CreateFrame("Frame", nil, parent)
@@ -268,8 +267,7 @@ local function runView(parent)
         table.sort(data, function(a, b)
             local x, y = SHOW_ORDER[a.status], SHOW_ORDER[b.status]
             if x ~= y then return x < y end
-            if KIND_SORT[a.kind] ~= KIND_SORT[b.kind] then return KIND_SORT[a.kind] < KIND_SORT[b.kind] end
-            return a.n < b.n
+            return Engine.Before(a, b)
         end)
         if Groups:Count() == 0 then
             list.empty:SetText("No groups yet.\n\nGo to Groups, make one, put items in it and give it a post, cancel or buy rule. Then come back here: Start checks the prices and lists what to do, and each press of the button does the next thing.")
@@ -685,7 +683,13 @@ local function groupsView(parent)
     left:SetWidth(250)
     local title = label(left, "Your groups", 13, C.text)
     title:SetPoint("TOPLEFT", 12, -10)
+    local hint = UI.Text(left, 10, C.muted, "RIGHT")
+    hint:SetPoint("TOPRIGHT", -12, -12)
+    hint:SetPoint("LEFT", title, "RIGHT", 8, 0)
+    hint:SetText("drag to reorder")
 
+    local drag -- { id, node, where } while a group is dragged
+    local dragStart, dragStop -- below
     local tree = UI.List(left, {
         rowHeight = 32,
         createRow = function(row)
@@ -693,9 +697,13 @@ local function groupsView(parent)
             row.sub = UI.Text(row, 10, C.muted)
             row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
             row.sub:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+            row:RegisterForDrag("LeftButton")
+            row:SetScript("OnDragStart", function(self) if self.item then dragStart(self.item.id) end end)
+            row:SetScript("OnDragStop", function() dragStop(true) end)
         end,
         updateRow = function(row, node)
             local g = Groups:Get(node.id)
+            row:SetAlpha(drag and drag.id == node.id and 0.4 or 1)
             row.name:ClearAllPoints()
             row.name:SetPoint("TOPLEFT", 10 + node.depth * 14, -4)
             row.name:SetPoint("RIGHT", row, "RIGHT", -4, 0)
@@ -718,6 +726,108 @@ local function groupsView(parent)
     tree.empty:SetWidth(220)
     tree.empty:SetText("No groups yet.\n\nA group is a set of items with rules for posting, cancelling and buying them. Groups inside a group use its rules unless they have their own.")
     view.tree = tree
+
+    -- Dragging a group: a line shows where it lands, a box that it goes inside.
+    local mark = CreateFrame("Frame", nil, tree)
+    mark:SetFrameLevel(tree:GetFrameLevel() + 10)
+    local r, g, b = unpack(C.accent)
+    mark.fill = UI.Tex(mark, { r, g, b, 0.25 })
+    mark.fill:SetAllPoints()
+    mark.line = UI.Tex(mark, { r, g, b, 1 })
+    mark.line:SetAllPoints()
+    mark:Hide()
+
+    -- Where it would land: node, where, row number, how far down that row the line is.
+    local function dropAt()
+        local scale, left_, top = tree:GetEffectiveScale(), tree:GetLeft(), tree:GetTop()
+        if not left_ or not top then return end
+        local x, y = GetCursorPosition()
+        x, y = x / scale - left_, (top - y / scale) / tree.rowHeight
+        local visible = tree:Visible()
+        if x < 0 or x > tree:GetWidth() or y < -1 or y > visible + 1 then return end
+        y = math.max(0, math.min(y, visible - 0.01))
+        local row = math.floor(y) + 1
+        local at, part = row + tree.offset, y % 1
+        local node, where = tree.data[at], "into"
+        if not node then
+            -- Under the last one: to the end, at the top level.
+            for _, n in ipairs(tree.data) do if n.depth == 0 then node = n end end
+            row, where, part = #tree.data - tree.offset, "after", 1
+        elseif part < 0.3 then
+            where, part = "before", 0
+        elseif part > 0.7 then
+            where, part = "after", 1
+            -- Between a group and its first subgroup: that is inside it.
+            local nxt = tree.data[at + 1]
+            if nxt and nxt.depth > node.depth then node, where = nxt, "before" end
+        end
+        if not node or Groups:IsInside(node.id, drag.id) then return end
+        return node, where, row, part
+    end
+
+    local WHERE = { before = "before ", after = "after ", into = "into " }
+    local function dragMove()
+        local node, where, row, part = dropAt()
+        drag.node, drag.where = node, where
+        mark:SetShown(node ~= nil)
+        if node then
+            local h, into = tree.rowHeight, where == "into"
+            mark.fill:SetShown(into)
+            mark.line:SetShown(not into)
+            mark:ClearAllPoints()
+            mark:SetPoint("TOPLEFT", into and 0 or 10 + node.depth * 14, -(row - 1) * h - (into and 0 or part * h - 1))
+            mark:SetPoint("RIGHT", tree, "RIGHT", -12, 0)
+            mark:SetHeight(into and h or 2)
+        end
+        local target = node and Groups:Get(node.id)
+        local text = target and "Goes " .. WHERE[where] .. target.name or "Drop it on the list to move it"
+        if drag.text ~= text then
+            drag.text = text
+            GameTooltip:SetOwner(tree, "ANCHOR_CURSOR_RIGHT", 16, -8)
+            GameTooltip:AddLine((Groups:Get(drag.id) or {}).name or "?")
+            GameTooltip:AddLine(text, 1, 1, 1)
+            GameTooltip:Show()
+        end
+    end
+
+    -- Held at the upper or lower edge, a long list scrolls.
+    local function dragScroll(dt)
+        drag.since = (drag.since or 0) + dt
+        if drag.since < 0.15 then return end
+        drag.since = 0
+        local _, y = GetCursorPosition()
+        local top = tree:GetTop()
+        if not top then return end
+        y = top - y / tree:GetEffectiveScale()
+        local step = y < 6 and -1 or y > tree:GetHeight() - 6 and 1 or 0
+        local _, most = tree.bar:GetMinMaxValues()
+        local to = math.max(0, math.min(most, tree.offset + step))
+        if to ~= tree.offset then tree.bar:SetValue(to) end
+    end
+
+    function dragStop(drop)
+        local d = drag
+        if not d then return end
+        drag = nil
+        tree:SetScript("OnUpdate", nil)
+        mark:Hide()
+        GameTooltip:Hide()
+        tree:Render()
+        if drop and d.node then Groups:Place(d.id, d.node.id, d.where) end
+    end
+    function dragStart(id)
+        view:StartDrag()
+        drag = { id = id }
+        tree:Render()
+        tree:SetScript("OnUpdate", function(_, dt)
+            -- In case the row never hears of the button being let go.
+            if not IsMouseButtonDown("LeftButton") then return dragStop(true) end
+            dragScroll(dt)
+            dragMove()
+        end)
+        dragMove()
+    end
+    tree:HookScript("OnHide", function() dragStop(false) end)
 
     local newBtn = UI.Button(left, "New group", 112, 24, "primary")
     newBtn:SetPoint("BOTTOMLEFT", 10, 40)
@@ -812,6 +922,11 @@ local function groupsView(parent)
         end
     end
 
+    function view:StartDrag()
+        commitAll()
+        stopMoving()
+        say("")
+    end
     function view:Select(id)
         commitAll() -- what was being typed belongs to the group before
         stopMoving()

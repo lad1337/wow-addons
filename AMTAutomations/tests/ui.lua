@@ -94,6 +94,36 @@ return function(t)
     has("no buy rule", v.pages.buy.from:GetText(), "No rule")
     v.pages.buy.mode.buttons[2]:Click() settle()
     check("buy rule", G:Rule(top, "buy") ~= nil, true)
+    -- Drag: rows are 32 high, the first at the top (y 0, down is negative)
+    local other = G:New("Zebra") settle()
+    v:Refresh()
+    local h = v.tree.rowHeight
+    local function dragTo(from, y, x)
+        local row = v.tree.rows[from]
+        World.mouseDown = true
+        World.cursor = { x or 20, -y * h }
+        row.__s.OnDragStart(row)
+        v.tree.__s.OnUpdate(v.tree, 0.01)
+        World.mouseDown = false
+        row.__s.OnDragStop(row)
+        settle()
+    end
+    local function order()
+        local t = {}
+        for _, n in ipairs(v.tree.data) do t[#t + 1] = (">"):rep(n.depth) .. G:Get(n.id).name end
+        return table.concat(t, ",")
+    end
+    local subName = G:Get(sub).name
+    check("before dragging", order(), "Cloth,>" .. subName .. ",Zebra")
+    dragTo(3, 0.1) check("dragged up", order(), "Zebra,Cloth,>" .. subName)
+    dragTo(1, 1.5) check("dropped on one: inside", G:Get(other).parent, top)
+    check("not by itself: outside the list", (function() dragTo(1, 1.5, -50) return G:Get(top).parent end)(), nil)
+    for i, n in ipairs(v.tree.data) do if n.id == other then dragTo(i, 10) break end end
+    check("under the last: top level", order(), "Cloth,>" .. subName .. ",Zebra")
+    dragTo(3, 0.9) check("under a group with subgroups: its first", order(), "Cloth,>Zebra,>" .. subName)
+    dragTo(1, 1.5) check("not into its own", order(), "Cloth,>Zebra,>" .. subName)
+    check("drag is over", v.tree.__s.OnUpdate, nil)
+    G:Delete(other) settle()
     -- Move and delete
     v:Select(sub)
     v.moveBtn:Click() v.moveBtn:Click() settle()
