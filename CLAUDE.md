@@ -20,5 +20,6 @@
 - Combat lockdown: don't touch protected frames in combat; Questie's tracker update is blocked in combat. Guard Blizzard frame reads with `pcall` / `issecretvalue`.
 
 ## Environment
-- Windows, PowerShell 5.1. **No Lua interpreter** — syntax can only be checked by reading carefully and testing in-game.
+- Windows, PowerShell 5.1. **Lua 5.1.5** (the game's Lua version; winget `rjpcomputing.luaforwindows`) is in `C:\Program Files (x86)\Lua\5.1`: `lua.exe` runs scripts, `luac.exe -p <file>` checks syntax without running. Use the full path if a shell does not find them. Syntax-check every changed `.lua` file.
+- Standalone Lua has no WoW API. `AMTAutomations\tests\run.ps1` runs that addon's tests against a pretend client; frames, layout and combat lockdown still need testing in game.
 - If WoW is running, it locks loaded texture files (moves of `img\*.tga` fail until the client closes).

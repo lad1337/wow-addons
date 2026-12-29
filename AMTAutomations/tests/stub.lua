@@ -1,20 +1,12 @@
 -- A pretend game client: just enough for AMT's engine, and an auction house
 -- with other sellers in it. World.* is what the tests set up and look at.
 local ROOT = ...
-unpack = table.unpack
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 tinsert, tremove = table.insert, table.remove
 sqrt, floor, max, min = math.sqrt, math.floor, math.max, math.min
 strsplit = function(sep, s) local o = {} for p in (s .. sep):gmatch("(.-)" .. sep) do o[#o + 1] = p end return unpack(o) end
 function CopyTable(t) local o = {} for k, v in pairs(t) do o[k] = type(v) == "table" and CopyTable(v) or v end return o end
 date = os.date
--- As in the game, %d takes any number.
-local format = string.format
-string.format = function(f, ...)
-    local a, n = { ... }, select("#", ...)
-    for i = 1, n do if math.type(a[i]) == "float" and a[i] == math.floor(a[i]) and math.abs(a[i]) < 2 ^ 53 then a[i] = math.tointeger(a[i]) end end
-    return format(f, unpack(a, 1, n))
-end
 
 World = { now = 1000, epoch = 1798500000, chat = {}, errors = {}, bags = {}, bank = {}, items = {}, ah = {}, owned = {}, money = 1000000,
     timers = {}, nextAuction = 1, mail = {}, calls = {}, latency = 0.3, busyUntil = 0, open = false }
@@ -87,10 +79,11 @@ UISpecialFrames, SlashCmdList = {}, {}
 STANDARD_TEXT_FONT = "x"
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) World.chat[#World.chat + 1] = m end }
 Settings = { RegisterCanvasLayoutCategory = function(p) return { GetID = function() return 1 end, panel = p } end, RegisterAddOnCategory = noop, OpenToCategory = noop }
+local function after(fn, args, n, ...) fn(unpack(args, 1, n)) return ... end
 function hooksecurefunc(t, k, fn)
     if type(t) == "string" then t, k, fn = _G, t, k end
     local old = t[k]
-    t[k] = function(...) local r = table.pack(old(...)) fn(...) return unpack(r, 1, r.n) end
+    t[k] = function(...) return after(fn, { ... }, select("#", ...), old(...)) end
 end
 function World.Event(ev, ...)
     for i = 1, #frames do

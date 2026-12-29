@@ -559,4 +559,5 @@ for i, e in ipairs(World.errors) do
     bad = bad + 1
 end
 say(string.format("%d checks, %d failed", count, bad))
-return table.concat(out, "\n")
+print(table.concat(out, "\n"))
+os.exit(bad == 0 and 0 or 1)
