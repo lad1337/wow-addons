@@ -288,6 +288,8 @@ local function decide(self, w, ready)
     local going = {}
     if w.cancel then
         local rule = ruleFor(id, "cancel")
+        m.ours = 0
+        for _, a in ipairs(w.cancel) do m.ours = m.ours + a.qty end
         -- Ours that nobody undercuts and that stay up.
         m.kept = nil
         local kept

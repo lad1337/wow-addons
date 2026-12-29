@@ -96,8 +96,39 @@ end
 -- post: the item's post rule, which says what it would be listed for again.
 -- m.kept: our cheapest auction that stays up (nil = none), which the post rule
 -- may want to match.
+-- m.ours: how many of it we have listed in all.
 -- Returns reason (cancel it), or nil and why it stays.
 ---------------------------------------------------------------------------
+-- "5", or "50%" of ours. nil: can't be read.
+function Decide.Size(text, ours)
+    local n, share = ns.Trim(text):match("^(%d+%.?%d*)%s*(%%?)$")
+    n = tonumber(n)
+    if not n then return nil end
+    return share == "%" and n / 100 * (ours or 0) or n
+end
+
+-- How many others sell for less than unit (same: or for as much).
+local function ahead(m, unit, same)
+    local n = 0
+    for _, l in ipairs(m.listings or {}) do
+        local u = whole(l.unit)
+        if u < unit or (same and u == unit) then
+            -- One commodity row can hold ours and someone else's.
+            n = n + (l.own and ((l.ownQty or 0) > 0 and max(0, l.qty - l.ownQty) or 0) or l.qty)
+        end
+    end
+    return n
+end
+
+-- nil, or why there are too few ahead of ours to bother.
+local function tooFew(r, m, unit)
+    if ns.Trim(r.size) == "" then return nil end
+    local least = Decide.Size(r.size, m.ours)
+    if not least then return "how many it takes to cancel can't be read" end
+    local n = ahead(m, unit, r.tied)
+    if n < least then return "only " .. n .. " ahead of your " .. (m.ours or 0) end
+end
+
 function Decide.Cancel(r, post, id, m, a)
     if not a.unit then return nil, "has no buyout" end
     if a.hasBid then return nil, "someone has bid on it" end
@@ -111,6 +142,8 @@ function Decide.Cancel(r, post, id, m, a)
             local gap = unit - whole(m.other)
             if gap < least then return nil, "undercut by only " .. money(gap) end
         end
+        local few = tooFew(r, m, unit)
+        if few then return nil, "undercut at " .. money(m.other) .. ", but " .. few end
         if not post then return "undercut at " .. money(m.other) end
         local again, why = Decide.PostPrice(post, id, m.other, m.kept)
         if not again then return nil, "undercut, but " .. why end
@@ -123,8 +156,11 @@ function Decide.Cancel(r, post, id, m, a)
     local stays = m.other and "still the cheapest" or "no one else sells it"
     if r.undercut and r.tied and m.other and whole(m.other) == unit then
         local tie = "someone else asks the same"
+        local few = tooFew(r, m, unit)
         if ns.Trim(r.by) ~= "" then
             stays = tie .. ", but the rule only cancels when undercut by " .. ns.Trim(r.by)
+        elseif few then
+            stays = tie .. ", but " .. few
         elseif not post then
             return tie
         else

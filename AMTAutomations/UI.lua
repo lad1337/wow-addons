@@ -293,7 +293,7 @@ end
 ---------------------------------------------------------------------------
 -- Groups
 ---------------------------------------------------------------------------
--- What each rule page asks. kind: price, amount (or share), number, choice, check
+-- What each rule page asks. kind: price, amount (or share), count (or share), number, choice, check
 local PAGES = {
     post = {
         about = "Posts what is in your bags.",
@@ -315,6 +315,7 @@ local PAGES = {
         { "check", "undercut", "Cancel when undercut", "When someone sells it for less, and the post rule would go under them. Stays up when the cheapest is under your minimum price." },
         { "amount", "by", "...by at least", "Smaller undercuts are left alone: an amount like 1s, or a share of your auction's price like 2%. Blank: cancel for any undercut, even 1c." },
         { "check", "tied", "...or at the same price", "Also when someone else asks exactly the same as you: of equal prices the newest auction sells first, so yours would wait. Posted again under them. Needs \"Cancel when undercut\" on and \"...by at least\" blank." },
+        { "count", "size", "...if they sell at least", "Leaves yours up while only a few are ahead of them: they sell out soon. Counts everything others sell for less than your auction, and at the same price if that is ticked above.\n\nA number like 5, or a share of how many you have listed: with 10 listed, 50% means 5 and 100% means as many as you. Blank: any number." },
         { "check", "higher", "Cancel to ask more", "When the post rule would now ask clearly more than your auction does." },
         { "amount", "higherBy", "...at least this much more", "An amount, or a share of your auction's price like 20%." },
         { "number", "minLeft", "Not in the last (minutes)", "Auctions that end this soon are left alone." },
@@ -388,6 +389,15 @@ local function rulePage(parent, kind, state, commitAll)
                         out:SetText("not known yet for " .. ns.ItemName(id))
                     end
                 end
+            end)
+            w.out = out
+            out:SetPoint("LEFT", w, "RIGHT", 10, 0)
+            out:SetPoint("RIGHT", body, "RIGHT", 0, 0)
+            function w:Put(v) self:Set(v) end
+        elseif how == "count" then
+            local out = UI.Text(body, 11, C.muted)
+            w = field(body, 110, function(t) set(key, t) end, function(t)
+                out:SetText(ns.Trim(t) ~= "" and not ns.Decide.Size(t) and (BAD .. "a number like 5, or a share like 50%|r") or "")
             end)
             w.out = out
             out:SetPoint("LEFT", w, "RIGHT", 10, 0)

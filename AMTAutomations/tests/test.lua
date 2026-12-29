@@ -236,6 +236,39 @@ test("cancel", function()
     check("not enough higher", D.Cancel(r, p, LINEN, { other = 115 }, a), nil)
 end)
 
+test("cancel: how many are ahead", function()
+    local r, p = CopyTable(G.RULE.cancel), CopyTable(G.RULE.post)
+    local a = { unit = 100, qty = 1, left = 9999 }
+    local function m(low, same)
+        return { other = low > 0 and 99 or 100, ours = 10, listings = { { unit = 99, qty = low }, { unit = 100, qty = same }, { unit = 100, qty = 10, own = true }, { unit = 101, qty = 50 } } }
+    end
+    r.size = "50%"
+    local yes, why = D.Cancel(r, p, LINEN, m(2, 0), a)
+    check("two of ten", yes, nil) has("says so", why, "only 2 ahead of your 10")
+    check("half", D.Cancel(r, p, LINEN, m(5, 0), a) ~= nil, true)
+    check("ties don't count", D.Cancel(r, p, LINEN, m(2, 9), a), nil)
+    r.tied = true
+    check("ties count", D.Cancel(r, p, LINEN, m(2, 3), a) ~= nil, true)
+    check("small tie", D.Cancel(r, p, LINEN, m(0, 2), a), nil)
+    check("big tie", D.Cancel(r, p, LINEN, m(0, 10), a) ~= nil, true)
+    r.size = "3" check("number", D.Cancel(r, p, LINEN, m(2, 0), a), nil)
+    check("number reached", D.Cancel(r, p, LINEN, m(3, 0), a) ~= nil, true)
+    r.size = "many" check("unreadable cancels nothing", D.Cancel(r, p, LINEN, m(50, 0), a), nil)
+    r.size = nil check("older rule", D.Cancel(r, p, LINEN, m(1, 0), a) ~= nil, true)
+end)
+
+test("run: how many are ahead", function()
+    reset()
+    group("Cloth", { LINEN }, { cancel = { size = "100%" } })
+    World.owned = { { auctionID = 11, id = LINEN, n = 4, u = 100 }, { auctionID = 12, id = LINEN, n = 6, u = 100 } }
+    World.ah[LINEN] = { { id = 1, u = 95, n = 9 } }
+    play()
+    check("nine against ten", calls("cancel"), 0)
+    World.ah[LINEN] = { { id = 1, u = 95, n = 9 }, { id = 2, u = 96, n = 1 } }
+    play()
+    check("ten against ten, both go", calls("cancel"), 2)
+end)
+
 test("buy", function()
     local r = CopyTable(G.RULE.buy)
     local m = { commodity = true, listings = { { unit = 50, qty = 5, own = true }, { unit = 60, qty = 5 }, { unit = 70, qty = 100 }, { unit = 71, qty = 9 } } }
