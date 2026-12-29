@@ -654,6 +654,21 @@ function ACT.buy(self, row)
     end
 end
 
+-- The quote is the real price; the list was only what we expected. More than the
+-- list came to means cheap ones sold meanwhile. The quote is a total, so dearer
+-- ones over the maximum could hide in it: never pay it, look again instead.
+-- Returns whether it was turned down.
+local function refuseQuote(self)
+    local cur, b = self.current, Trade.buying
+    local row = cur.row
+    if b.total and b.total <= cur.total and b.total <= self:Purse() then return false end
+    Trade:CancelPurchase()
+    ns.Print(string.format("%s: %s now cost %s instead of %s - not bought, checking again.", ns.ItemName(row.id),
+        MR.Commas(cur.qty), MR.Money(b.total or 0), MR.Money(cur.total)))
+    failed(self, "the price went up")
+    return true
+end
+
 -- The second press for posts and purchases the game wants confirmed.
 local function confirm(self)
     local cur = self.current
@@ -665,12 +680,7 @@ local function confirm(self)
     end
     local b = Trade.buying
     if not b or b ~= cur.trade or b.state ~= "confirm" then return end
-    -- The quote is the real price; the list was only what we expected.
-    if not b.total or b.total > row.buy.max * b.qty or b.total > self:Purse() then
-        Trade:CancelPurchase()
-        ns.Print(string.format("%s went up to %s - not bought.", ns.ItemName(row.id), MR.Money(b.total or 0)))
-        return failed(self, "the price went up")
-    end
+    if refuseQuote(self) then return end
     cur.total = b.total
     row.status = "busy"
     Trade:ConfirmCommodity()
@@ -749,6 +759,8 @@ function Engine:Watch()
     if row.kind == "post" then p = Trade.posting else p = Trade.buying end
     if p and (row.kind == "post" or p == cur.trade) then
         cur.goneAt = nil
+        -- At once, so there is no press to confirm a price that is too high.
+        if row.kind == "buy" and p.state == "confirm" and refuseQuote(self) then return end
         local want = p.state == "confirm" and "confirm" or "busy"
         if row.status ~= want then
             row.status = want

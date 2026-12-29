@@ -324,7 +324,7 @@ local PAGES = {
     },
     buy = {
         about = "Buys what is listed cheaply enough.",
-        { "price", "max", "Most to pay for one", "Nothing is ever bought for more. The price is checked again when you press the button.", needed = true },
+        { "price", "max", "Most to pay for one", "Nothing is ever bought for more. If the price went up by the time you buy, the purchase is dropped and the item looked up again.", needed = true },
         { "number", "stock", "Have this many", "Buys until you have this many in bags, bank and mail. 0: buys everything under the maximum price." },
     },
 }

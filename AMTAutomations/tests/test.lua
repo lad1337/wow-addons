@@ -211,6 +211,38 @@ test("a run goes by the order of groups", function()
     G:Place(buy, sell, "before") has("buys first", first(), "Buy Wool")
 end)
 
+test("cheap ones sell while buying", function()
+    reset()
+    local g = G:New("Snipe")
+    G:Assign(LINEN, g)
+    G:SetMode(g, "post", "off") G:SetMode(g, "cancel", "off") G:SetMode(g, "buy", "own")
+    G:SetField(g, "buy", "max", "10c") G:SetField(g, "buy", "stock", 0)
+    local function buyRow() for _, r in ipairs(E.rows) do if r.kind == "buy" then return r end end end
+    -- 20 at 5c; before the press 5 of them go, and the next ones cost 15c:
+    -- 7c50 on average, but five over the maximum.
+    World.ah[LINEN] = { { id = 1, u = 5, n = 20 }, { id = 2, u = 15, n = 100 } }
+    E:Start() World.Wait(4)
+    check("plans the cheap ones", buyRow().qty, 20)
+    World.ah[LINEN][1].n = 15
+    local money = World.money
+    E:Go() World.Wait(0.8)
+    check("nothing paid", World.money, money)
+    check("no price to confirm", buyRow().status ~= "confirm", true)
+    World.Wait(3)
+    check("only the cheap ones now", buyRow().qty, 15)
+    E:Go() World.Wait(0.8) E:Go() World.Wait(2)
+    check("paid the low price", money - World.money, 75)
+    check("the dear ones stay", World.ah[LINEN][1].u, 15)
+    -- All gone: nothing is bought.
+    World.ah[LINEN] = { { id = 3, u = 5, n = 20 }, { id = 4, u = 15, n = 100 } }
+    E:Start() World.Wait(4)
+    table.remove(World.ah[LINEN], 1)
+    money = World.money
+    E:Go() World.Wait(0.8) E:Go() World.Wait(4)
+    check("gone: nothing paid", World.money, money)
+    check("gone: left alone", buyRow().status, "skip")
+end)
+
 test("import", function()
     reset()
     MR.db.postRules = nil
