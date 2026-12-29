@@ -10,8 +10,6 @@ local OPTIONS = {
     { key = "hideCombat", label = "Hide in combat" },
     { key = "showSold", label = "Show sold auctions",
       tip = "Lists sold auctions with a countdown until the money reaches your mailbox." },
-    { key = "showOnline", label = "Show how busy it is online",
-      tip = "Compares your faction's players online with your earlier counts, from about 10 small /who searches every 20 minutes. They go out with your clicks in the world. Level ranges are in the header's tooltip." },
 }
 
 local function AddTooltip(widget, text)

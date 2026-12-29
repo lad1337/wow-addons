@@ -139,6 +139,11 @@ return function(t)
     SlashCmdList.WHOTIPFOREVER = nil
     ann:Click("RightButton") settle()
     check("forgotten", ns.db.sellers.Ann, nil)
+    host:Show("run") settle()
+    local shown
+    MR.MainFrame.ShowItem = function(_, id) shown = id end
+    run.list.rows[1].view:Click()
+    check("view", shown, LINEN)
     -- Leaving one out
     host:Show("run")
     World.bags = { { id = LINEN, n = 3 } }

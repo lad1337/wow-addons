@@ -79,11 +79,21 @@ Leatrix Plus).<br>
 <b>Auction Pulse</b> · <code>AuctionPulse</code><br>
 A small widget, styled like the quest tracker, with your auctions and how they're doing in the market,
 as a small table in foldable sections (undercut, no new prices, lowest price, expired): your price, its
-percent of market value, the price that undercut you or "lowest", time left, and how many of the item are for sale on the auction house (when undercut also how many of those are cheaper than yours, <code>12/76</code>). The header shows how busy it is online compared with usual ("busy +30%"), its tooltip the same per level range: /who stops at 50, so instead of a total it follows ten small groups of your faction (such as one class and race at one level) with /who searches every 20 minutes, sent along with your clicks. Below: sold auctions waiting for mail (with countdown)
+percent of market value, the price that undercut you or "lowest", time left, and how many of the item are for sale on the auction house (when undercut also how many of those are cheaper than yours, <code>12/76</code>). Below: sold auctions waiting for mail (with countdown)
 and in your mailbox, plus sold today and the total in the mail. Runs on Advanced Market
 Tool's prices – your scans plus the ones other players share on its hidden channel – so it stays current
 away from the auction house. Click an item to open it in Advanced Market Tool.<br>
 <sub>Setup: <code>/apulse</code> (show/hide) or Settings → Auction Pulse · <code>/apulse lock|reset|options</code> · click the header to fold, right-click for settings · needs AdvancedMarketTool or AMT Core</sub>
+</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/icons/PlayersOnline.png" width="64" alt=""></td>
+<td>
+<b>Players Online</b> · <code>PlayersOnline</code><br>
+A small label you can put anywhere, showing how busy it is online compared with usual ("busy +30%"); its tooltip has the same per
+level range. The game has no online total for addons and /who stops at 50, so it follows ten small groups of your faction (such as one
+class and race at one level) with /who searches every 20 minutes, sent along with your clicks. Hidden, it doesn't count.<br>
+<sub>Setup: <code>/online</code> (show/hide) or Settings → Players Online · <code>/online lock|reset|status|options</code> · drag to move, right-click for settings</sub>
 </td>
 </tr>
 <tr>

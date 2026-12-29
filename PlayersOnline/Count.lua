@@ -1,4 +1,4 @@
--- Auction Pulse: how busy it is online, compared with usual.
+-- Players Online: the counting. How busy it is online, compared with usual.
 --
 -- There is no online count for addons, and a /who answers with 50 players at
 -- most (its "total" stops there too); a whole level, or a class at level 60,
@@ -11,7 +11,7 @@
 -- well under 50, and are then kept.
 --
 -- The game takes a /who only from a click, so a due search goes out with your
--- next click in the world or on the widget's header. It also takes only one
+-- next click in the world or on the label. It also takes only one
 -- every few seconds and its answers don't say who asked, so we stay out of the
 -- way of any other /who (typed, or WhoTip's and other addons' lookups): ours
 -- waits, and is given up when another goes out.
@@ -46,19 +46,19 @@ end
 -- { level, class, race, zone, ready, tries, silent, hist = { { ts, n }, newest first } } } }
 local VERSION = 3
 local function Store()
-    if not AuctionPulseDB then return nil end
-    AuctionPulseDB.online = AuctionPulseDB.online or {}
+    if not PlayersOnlineDB then return nil end
+    PlayersOnlineDB.counts = PlayersOnlineDB.counts or {}
     local key = (GetRealmName() or "?") .. "-" .. (UnitFactionGroup("player") or "?")
-    local s = AuctionPulseDB.online[key]
+    local s = PlayersOnlineDB.counts[key]
     if not s or s.v ~= VERSION then
         s = { v = VERSION, runs = 0, groups = {}, log = {} }
         for i, level in ipairs(LEVELS) do s.groups[i] = { level = level, hist = {} } end
-        AuctionPulseDB.online[key] = s
+        PlayersOnlineDB.counts[key] = s
     end
     return s
 end
 
--- What happened last, for /apulse online (saved, to be read after a /reload).
+-- What happened last, for /online status (saved, to be read after a /reload).
 local function Note(text)
     local s = Store()
     if not s then return end
@@ -240,7 +240,7 @@ local function Done()
         waitUntil = GetTime() + RETRY
     end
     Note(any and ("count " .. s.runs .. " done") or "count without a single group")
-    ns.MarkDirty()
+    ns.Update()
 end
 
 local function NextGroup(value)
@@ -325,7 +325,7 @@ events:SetScript("OnEvent", function()
     n = math.max(n, type(total) == "number" and total or 0)
     Note(Query(g) .. ": " .. n)
     Answer(n, rows)
-    ns.MarkDirty()
+    ns.Update()
     -- a frame later, so the Who list doesn't get this very answer
     C_Timer.After(0, function() if not pending then Release() end end)
 end)
@@ -334,8 +334,7 @@ end)
 local function Due()
     local t = GetTime()
     if pending or t < waitUntil or t - lastOurs < GAP or t - lastOther < GAP_OTHER then return false end
-    if not ns.Get("showOnline") or InCombatLockdown() then return false end
-    if not (_G.AuctionPulseFrame and AuctionPulseFrame:IsShown()) then return false end
+    if not ns.Get("shown") or InCombatLockdown() then return false end
     if C_GameRules and C_GameRules.IsGameRuleActive and Enum.GameRule and Enum.GameRule.IngameWhoListDisabled
         and C_GameRules.IsGameRuleActive(Enum.GameRule.IngameWhoListDisabled) then return false end
     local list = _G.LFGWhoListFrame
@@ -349,8 +348,8 @@ local function Due()
     return run ~= nil or not s.ts or time() - s.ts >= EVERY
 end
 
--- From a click of yours (the world, the header): the game takes a /who then.
-function ns.OnlineClick()
+-- From a click of yours (the world, the label): the game takes a /who then.
+function ns.Click()
     if not Due() then return end
     local s = Store()
     if not run then
@@ -361,7 +360,7 @@ function ns.OnlineClick()
 end
 
 local function Tick()
-    if ns.UpdateHeaderTooltip then ns.UpdateHeaderTooltip() end
+    ns.Update()
     if not pending or GetTime() - pending.at < ANSWER then return end
     local g = pending.group
     pending = nil
@@ -374,11 +373,11 @@ local function Tick()
         -- the game may stay silent when nobody matches
         Note(Query(g) .. ": no answer")
         Answer(0, nil)
-        ns.MarkDirty()
+        ns.Update()
     end
 end
 
-function ns.StartOnline()
+function ns.Start()
     waitUntil = GetTime() + 15 -- let the login settle
     local s = Store()
     if s then
@@ -389,7 +388,7 @@ function ns.StartOnline()
         end
     end
     C_Timer.NewTicker(1, Tick)
-    WorldFrame:HookScript("OnMouseDown", ns.OnlineClick)
+    WorldFrame:HookScript("OnMouseDown", ns.Click)
 end
 
 ---------------------------------------------------------------------------
@@ -426,16 +425,16 @@ local function Counts(s)
     return most
 end
 
--- For the widget's header, or nil when there is nothing recent to say.
-function ns.OnlineHeadline()
-    if not ns.Get("showOnline") then return nil end
+-- What the label says.
+function ns.Headline()
     local s = Store()
-    if not s then return nil end
+    if not s then return GREY .. "--|r" end
     local counts = Counts(s)
     if counts <= NEED then return GREY .. "learning " .. counts .. "/" .. NEED .. "|r" end
-    if not s.ts or time() - s.ts > 3600 then return nil end
-    local pct = Busy(s, 1, 60)
-    return pct and BusyText(pct)
+    local pct = s.ts and time() - s.ts <= 3600 and Busy(s, 1, 60)
+    if pct then return BusyText(pct) end
+    -- nothing recent to say
+    return GREY .. (run and ("counting " .. run.i .. "/" .. #LEVELS) or "--") .. "|r"
 end
 
 -- What the counter is doing, in words. Nil: up to date.
@@ -453,10 +452,10 @@ local function Progress()
     return run and ("group " .. run.i .. " of " .. #LEVELS .. ", ") or ""
 end
 
-function ns.OnlineStatus()
+function ns.Status()
     local s = Store()
     if not s then return end
-    ns.Print("busy meter: " .. s.runs .. " counts; " .. Progress() .. (Doing() or "up to date")
+    ns.Print(s.runs .. " counts; " .. Progress() .. (Doing() or "up to date")
         .. "; last: " .. (s.log[1] or "nothing yet"))
     for _, g in ipairs(s.groups) do
         local average, counts = Usual(g)
@@ -472,11 +471,9 @@ local function Ago(ts)
     return min < 60 and (min .. "m ago") or (math.floor(min / 60) .. "h ago")
 end
 
-function ns.OnlineTooltip(tip)
-    if not ns.Get("showOnline") then return end
+function ns.FillTooltip(tip)
     local s = Store()
     if not s then return end
-    tip:AddLine(" ")
     local counts = Counts(s)
     if counts <= NEED then
         tip:AddDoubleLine("Players online", "learning, " .. counts .. " of " .. NEED .. " counts", 1, 0.82, 0, 1, 1, 1)

@@ -25,7 +25,6 @@ ns.DEFAULTS = {
     hideEmpty = true,   -- hide while you have no auctions and no sold money on the way
     hideCombat = true,  -- hide in combat
     showSold = true,    -- list sold auctions with the mail countdown
-    showOnline = true,  -- how busy it is online, in the header (Online.lua)
     scale = 1,
     maxRows = 12,       -- items listed (auctions and sales)
 }
@@ -778,10 +777,6 @@ function ns.Refresh()
     else
         s = ""
     end
-    local online = ns.OnlineHeadline()
-    if online then
-        s = online .. (s ~= "" and (GREY .. " · |r" .. s) or "")
-    end
     statusText:SetText(s)
     SetChevron(chevron, not db.collapsed)
 
@@ -847,7 +842,6 @@ local function CreateWidget()
     end)
     header:SetScript("OnClick", function(self, button)
         if self.dragged then self.dragged = false return end
-        ns.OnlineClick()
         if button == "RightButton" then
             OpenOptions()
         else
@@ -855,18 +849,12 @@ local function CreateWidget()
             ns.Refresh()
         end
     end)
-    local function HeaderTooltip(self)
+    header:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Auction Pulse")
         GameTooltip:AddLine("Click: fold / unfold. Right-click: settings." .. (db.locked and "" or " Drag: move."), 1, 1, 1, true)
-        ns.OnlineTooltip(GameTooltip)
         GameTooltip:Show()
-    end
-    header:SetScript("OnEnter", HeaderTooltip)
-    -- kept current while you look at it
-    function ns.UpdateHeaderTooltip()
-        if GameTooltip:IsOwned(header) and header:IsMouseOver() then HeaderTooltip(header) end
-    end
+    end)
     header:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     chevron = Chevron(header, 12)
@@ -983,7 +971,6 @@ events:SetScript("OnEvent", function(_, event, arg1)
             return
         end
         CreateWidget()
-        ns.StartOnline()
         if ns.CreateOptions then ns.CreateOptions() end
         events:UnregisterEvent("ADDON_LOADED")
     elseif frame then
@@ -998,9 +985,7 @@ SLASH_AUCTIONPULSE2 = "/auctionpulse"
 SlashCmdList.AUCTIONPULSE = function(msg)
     if not db or not frame then return end
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
-    if msg == "online" then
-        ns.OnlineStatus()
-    elseif msg == "lock" then
+    if msg == "lock" then
         db.locked = not db.locked
         Print(db.locked and "locked." or "unlocked - drag the header to move it.")
     elseif msg == "reset" then
