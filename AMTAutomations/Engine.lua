@@ -811,7 +811,7 @@ end
 local function finishPost(self, row, qty)
     local d = row.post
     row.posted = (row.posted or 0) + qty
-    ns.Log("post", row.id, qty, d.price)
+    ns.Log("post", row.id, qty, d.price, row.group)
     d.count = d.count - 1
     if d.count > 0 then
         row.count, row.qty = d.count, row.qty - qty
@@ -825,7 +825,7 @@ end
 local function finishBuy(self, row, qty, total)
     self.spent = self.spent + total
     row.bought = (row.bought or 0) + qty
-    ns.Log("buy", row.id, qty, total / qty)
+    ns.Log("buy", row.id, qty, total / qty, row.group)
     local w, d = row.w, row.buy
     row.paid = (row.paid or 0) + total
     if w.m.commodity or not d or not d.listing then
@@ -861,7 +861,7 @@ MR:RegisterCallback("TRADE_DONE", function(kind, id, got)
         self.spent = self.spent + late.total
         late.row.bought = (late.row.bought or 0) + late.qty
         late.row.paid = (late.row.paid or 0) + late.total
-        ns.Log("buy", id, late.qty, late.total / late.qty)
+        ns.Log("buy", id, late.qty, late.total / late.qty, late.row.group)
         if self.state == "run" then recheck(self, late.row.w) end
     end
 end)
@@ -871,7 +871,7 @@ MR:On("AUCTION_CANCELED", function(auctionID)
     if not cur or cur.row.kind ~= "cancel" then return end
     local row = cur.row
     if type(auctionID) == "number" and auctionID ~= 0 and auctionID ~= row.auctionID then return end
-    ns.Log("cancel", row.id, row.qty, row.price)
+    ns.Log("cancel", row.id, row.qty, row.price, row.group)
     Engine.cancelled = (Engine.cancelled or 0) + 1
     Engine.lost = (Engine.lost or 0) + (row.deposit or 0)
     settle(Engine, "done", "cancelled - it's on its way to your mailbox")

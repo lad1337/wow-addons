@@ -1,4 +1,4 @@
--- The Automations tab in Advanced Market Tool's window: Run, Groups, Sellers, History.
+-- The Automations tab in Advanced Market Tool's window: Run, Groups, Sellers, Results, History.
 -- With AMT's "Default Style AH" that window only shows its settings, so the
 -- same views then open in a window of their own.
 local ADDON_NAME, ns = ...
@@ -1001,7 +1001,7 @@ local function historyView(parent)
     sum:SetPoint("TOPLEFT", 2, -4)
     sum:SetPoint("RIGHT", view, "RIGHT", -4, 0)
     view.sum = sum
-    local DONE = { post = "Posted", cancel = "Cancelled", buy = "Bought" }
+    local DONE = { post = "Posted", cancel = "Cancelled", buy = "Bought", vendor = "Sold to a merchant:" }
     local list = UI.List(view, {
         rowHeight = 24,
         linkOf = function(e) return e.id end,
@@ -1130,6 +1130,105 @@ local function sellersView(parent)
 end
 
 ---------------------------------------------------------------------------
+-- Results
+---------------------------------------------------------------------------
+local function resultsView(parent)
+    local view = CreateFrame("Frame", nil, parent)
+    view:SetAllPoints()
+    local pick = UI.Segmented(view, { { label = "7 days", value = 7 }, { label = "30 days", value = 30 } },
+        function() return ns.Get("resultDays") end, function(v) ns.Set("resultDays", v) view:Refresh() end, 76)
+    pick:SetPoint("TOPLEFT", 0, 0)
+    view.pick = pick
+    local sum = UI.Text(view, 12, C.text2)
+    sum:SetPoint("LEFT", pick, "RIGHT", 12, 0)
+    sum:SetPoint("RIGHT", view, "RIGHT", -4, 0)
+    view.sum = sum
+
+    -- From the right; the group's name gets what is left.
+    local COLUMNS = {
+        { "spent", "Spent buying", 104 }, { "lost", "Deposits lost", 100 }, { "profit", "Profit", 116 }, { "money", "Income", 110 }, { "sold", "Sold", 64 },
+    }
+    local function columns(row, make)
+        local at = -8
+        for _, col in ipairs(COLUMNS) do
+            local t = make(col)
+            t:SetPoint("RIGHT", row, "RIGHT", at, 0)
+            t:SetWidth(col[3] * K())
+            row[col[1]] = t
+            at = at - (col[3] + 8) * K()
+        end
+        row.name = make({ "name", "Group" }, "LEFT")
+        row.name:SetPoint("LEFT", row, "LEFT", 8, 0)
+        row.name:SetPoint("RIGHT", row, "RIGHT", at, 0)
+    end
+    local head = CreateFrame("Frame", nil, view)
+    head:SetPoint("TOPLEFT", 0, -28 * K())
+    head:SetPoint("RIGHT", view, "RIGHT", -12, 0) -- as the rows, beside the scroll bar
+    head:SetHeight(20 * K())
+    columns(head, function(col, side)
+        local t = UI.Text(head, 11, C.muted, side or "RIGHT")
+        t:SetText(col[2])
+        return t
+    end)
+
+    local function cash(v) return (v or 0) ~= 0 and MR.Money(math.floor(v + 0.5), true) or "-" end
+    local function profit(r)
+        if not r.profit then return r.sold > 0 and "?" or "-" end
+        local text = (r.about and "~" or "") .. MR.Money(math.floor(r.profit + 0.5), true)
+        return r.profit < 0 and (BAD .. "loss|r " .. text) or text
+    end
+    local function groupName(r) return r.group and Groups:Path(r.group) or "Not in a group" end
+
+    local list = UI.List(view, {
+        rowHeight = 26,
+        createRow = function(row)
+            columns(row, function(col, side) return UI.Text(row, 12, col[1] == "name" and C.text or C.text2, side or "RIGHT") end)
+        end,
+        updateRow = function(row, r)
+            row.name:SetText(groupName(r))
+            row.sold:SetText(r.sold > 0 and MR.Commas(r.sold) or "-")
+            row.money:SetText(cash(r.money))
+            row.profit:SetText(profit(r))
+            row.lost:SetText(cash(r.lost))
+            row.spent:SetText(cash(r.spent))
+        end,
+        onClick = function() end,
+        onEnter = function(r, row)
+            GameTooltip:SetOwner(row, "ANCHOR_CURSOR_RIGHT", 16, -8)
+            GameTooltip:AddLine(groupName(r))
+            local function line(text) GameTooltip:AddLine(text, 1, 1, 1, true) end
+            if r.sold > 0 then line(plural(r.sold, "item") .. " sold" .. (r.vendor > 0 and ", " .. MR.Commas(r.vendor) .. " of them to a merchant" or "")) end
+            if r.bought > 0 then line(plural(r.bought, "item") .. " bought") end
+            if r.cancelled + r.expired > 0 then line(plural(r.cancelled, "auction") .. " cancelled, " .. MR.Commas(r.expired) .. " expired") end
+            if r.about then line("~ Partly worked out: for items you didn't buy but can craft, what the materials cost today.") end
+            if r.unknown > 0 then line("What " .. plural(r.unknown, "sold item") .. " cost you isn't known (found, or bought before AMT kept records): not in the profit.") end
+            GameTooltip:Show()
+        end,
+    })
+    list:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
+    list:SetPoint("BOTTOMRIGHT", 0, 48 * K())
+    list.empty:SetWidth(460)
+    list.empty:SetText("Nothing sold, bought or lost in this time.\n\nSales count once you take their money from the mailbox.")
+    view.list = list
+    local note = UI.Text(view, 11, C.muted)
+    note:SetPoint("BOTTOMLEFT", 2, 4)
+    note:SetPoint("RIGHT", view, "RIGHT", -4, 0)
+    note:SetWordWrap(true)
+    view.note = note
+
+    function view:Refresh()
+        pick:Refresh()
+        local res = ns.Results:Get(ns.Get("resultDays"))
+        local t = res.total
+        sum:SetText(#res.rows == 0 and "" or "All together: income " .. cash(t.money) .. ", profit " .. profit(t) .. ", deposits lost " .. cash(t.lost) .. ", spent " .. cash(t.spent))
+        note:SetText("This character, from AMT's records; mail counts once you take it. Income is after the auction house cut. Profit is what is left after what the sold items cost and the lost deposits; what you bought and still have isn't in it."
+            .. (res.short and " " .. BAD .. "AMT keeps the last " .. MR.Commas(ns.Results.KEPT) .. " records, so the oldest days are missing here.|r" or ""))
+        list:SetData(res.rows)
+    end
+    return view
+end
+
+---------------------------------------------------------------------------
 -- All of them together, in AMT's tab or our own window
 ---------------------------------------------------------------------------
 local hosts = {}
@@ -1139,8 +1238,8 @@ local function build(frame)
     hosts[#hosts + 1] = host
     frame.auto = host
     host.frame = frame
-    local pick = UI.Segmented(frame, { { label = "Run", value = "run" }, { label = "Groups", value = "groups" }, { label = "Sellers", value = "sellers" }, { label = "History", value = "history" } },
-        function() return host.view end, function(v) host:Show(v) end, 96)
+    local pick = UI.Segmented(frame, { { label = "Run", value = "run" }, { label = "Groups", value = "groups" }, { label = "Sellers", value = "sellers" }, { label = "Results", value = "results" }, { label = "History", value = "history" } },
+        function() return host.view end, function(v) host:Show(v) end, 88)
     pick:SetPoint("TOPLEFT")
     local options = UI.Button(frame, "Settings", 84, 22, "ghost")
     options:SetPoint("TOPRIGHT")
@@ -1148,7 +1247,7 @@ local function build(frame)
     local area = CreateFrame("Frame", nil, frame)
     area:SetPoint("TOPLEFT", 0, -34)
     area:SetPoint("BOTTOMRIGHT")
-    local make = { run = runView, groups = groupsView, sellers = sellersView, history = historyView }
+    local make = { run = runView, groups = groupsView, sellers = sellersView, results = resultsView, history = historyView }
 
     function host:Show(v)
         if v then self.view = v end
@@ -1184,9 +1283,10 @@ local function update(...)
 end
 ns.On("RUN", function() update("run") end)
 ns.On("SETTINGS", function() update("run") end)
-ns.On("GROUPS", function() update("groups", "run") end)
+ns.On("GROUPS", function() update("groups", "run", "results") end)
 ns.On("SELLERS", function() update("sellers") end)
-ns.On("LOG", function() update("history") end)
+ns.On("LOG", function() update("history", "results") end)
+MR:RegisterCallback("LEDGER_UPDATED", function() update("results") end)
 MR:RegisterCallback("AH_STATE", function() update("run") end)
 
 local Main = MR.MainFrame
@@ -1233,7 +1333,7 @@ local function ownWindow()
     return f
 end
 
--- view: "run", "groups", "sellers", "history", or nil for the one open last.
+-- view: "run", "groups", "sellers", "results", "history", or nil for the one open last.
 function ns.OpenUI(view)
     if not MR.db or not ns.db then return end
     if MR.DefaultAH and MR.DefaultAH:Active() then

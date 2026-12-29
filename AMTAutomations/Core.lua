@@ -8,6 +8,8 @@
 --   Decide.lua   what a rule says to do, from prices and listings (no game calls)
 --   Engine.lua   a run: looks items up, builds the list, does one action per press
 --   Sellers.lua  who else sells what we sell
+--   Results.lua  what each group earned, from AMT's records
+--   Vendor.lua   the button at a merchant for what was bought under vendor price
 --   UI.lua       the Automations tab in AMT's window
 --   Options.lua  settings page
 --   Chat.lua     hides "Auction created." when AMT says what was posted
@@ -34,6 +36,8 @@ ns.DEFAULTS = {
     notice = true,       -- a chat line with what there is to do when the AH opens
     autoRun = false,     -- start checking by itself when the AH opens
     hideCreated = true,  -- no "Auction created." for posts AMT reports itself
+    vendorButton = true, -- at a merchant: sell what was bought for less than it pays
+    resultDays = 7,      -- how far back Results looks
     showSkipped = false, -- list items the rules leave alone, with the reason
 }
 
@@ -71,8 +75,10 @@ function ns.ItemName(id) return MR.Database:Name(id) or ("item " .. tostring(id)
 -- History: what the button did. Newest last.
 ---------------------------------------------------------------------------
 ns.LOG_KEEP = 400
-function ns.Log(kind, id, qty, unit)
+-- group: the one it was done for (see Results.lua).
+function ns.Log(kind, id, qty, unit, group)
     local log = ns.db.log
+    if group then ns.db.lastGroup[id] = group end
     log[#log + 1] = { t = time(), k = kind, id = id, q = qty, u = unit }
     while #log > ns.LOG_KEEP do table.remove(log, 1) end
     ns.Fire("LOG")
@@ -87,8 +93,12 @@ function ns.InitDB()
     db.nextID = db.nextID or 1
     db.log = type(db.log) == "table" and db.log or {}
     db.sellers = type(db.sellers) == "table" and db.sellers or {}
+    db.lastGroup = type(db.lastGroup) == "table" and db.lastGroup or {}          -- itemID -> group that last did something with it
+    db.vendored = type(db.vendored) == "table" and db.vendored or {}             -- sold to a merchant by our button
+    db.vendoredLots = type(db.vendoredLots) == "table" and db.vendoredLots or {} -- how much of a purchase that was
     ns.db = db
     ns.Sellers:Clean()
+    ns.Vendor:Clean()
 end
 
 ---------------------------------------------------------------------------
@@ -123,11 +133,14 @@ SlashCmdList.AMTAUTOMATIONS = function(msg)
         ns.OpenUI("groups")
     elseif msg == "sellers" then
         ns.OpenUI("sellers")
+    elseif msg == "results" then
+        ns.OpenUI("results")
     elseif msg == "help" then
         ns.Print("/auto - the Automations tab")
         ns.Print("/auto preview - what the rules would do with saved prices (works away from the auction house)")
         ns.Print("/auto groups - your groups and their rules")
         ns.Print("/auto sellers - who else sells what you sell")
+        ns.Print("/auto results - what each group earned")
         ns.Print("/auto options - settings")
         ns.Print("A key or the mouse wheel for \"Do next\": Key Bindings > AMT Automations, or a macro with /click AMTAutomationsGoButton")
     else

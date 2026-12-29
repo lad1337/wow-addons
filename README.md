@@ -123,8 +123,8 @@ TradeSkillMaster-style groups and operations for Advanced Market Tool, in an "Au
 <i>buy</i> (everything under a price, until you have enough). Subgroups use their parent's rules unless they have their own. Drag groups to reorder them: a run works through them in that order. Prices are
 expressions such as <code>max(70% avg7, 120% vendorsell)</code>. At the auction house it looks the prices up, lists what to do and why, and each press of one
 button (or key) does the next thing: the game takes one action per press. Never posts under vendor price; budget and gold reserve for buying.
-Preview shows what it would do anywhere. "Sellers" lists who else sells your items and how often they matched or undercut you, with a "Who" button (answers in WhoTip Forever's window if you have it). Hides the game's repeated "Auction created." chat line when AMT reports the post itself.<br>
-<sub>Setup: <code>/auto</code> · <code>/auto preview|groups|sellers|options|help</code> · key binding "Do next" or <code>/click AMTAutomationsGoButton</code> · needs AdvancedMarketTool · tests outside the game: <code>tests\run.ps1</code></sub>
+Preview shows what it would do anywhere. "Sellers" lists who else sells your items and how often they matched or undercut you, with a "Who" button (answers in WhoTip Forever's window if you have it). "Results" shows what each group earned in 7 or 30 days: income, profit, lost deposits and spending, from AMT's records. At a merchant, a button sells what you bought at the auction house for less than the merchant pays, and only that. Hides the game's repeated "Auction created." chat line when AMT reports the post itself.<br>
+<sub>Setup: <code>/auto</code> · <code>/auto preview|groups|sellers|results|options|help</code> · key binding "Do next" or <code>/click AMTAutomationsGoButton</code> · needs AdvancedMarketTool · tests outside the game: <code>tests\run.ps1</code></sub>
 </td>
 </tr>
 <tr>

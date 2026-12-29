@@ -14,6 +14,8 @@ Groups.lua
 Decide.lua
 Engine.lua
 Sellers.lua
+Results.lua
+Vendor.lua
 UI.lua
 Options.lua
 Chat.lua

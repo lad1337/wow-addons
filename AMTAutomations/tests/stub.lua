@@ -317,4 +317,24 @@ do
         return f
     end
 end
+-- A merchant: World.merchant is whether its window is open. Using an item
+-- anywhere else is a mistake the tests look for in World.used.
+MerchantFrame = World.NewFrame("Frame", "MerchantFrame", UIParent)
+MerchantFrame:Hide()
+World.used, World.buyback = 0, {}
+function World.Merchant(open)
+    if open then MerchantFrame:Show() World.Event("MERCHANT_SHOW") else MerchantFrame:Hide() World.Event("MERCHANT_CLOSED") end
+end
+function C_Container.UseContainerItem(_, slot)
+    if not MerchantFrame:IsShown() then World.used = World.used + 1 return end
+    if World.wontBuy then return end
+    C_Timer.After(World.latency, function()
+        local s = World.bags[slot]
+        if not s then return end
+        World.bags[slot] = nil
+        World.buyback[#World.buyback + 1] = { id = s.id, n = s.n }
+        World.money = World.money + s.n * World.items[s.id].vendor
+        World.Event("BAG_UPDATE_DELAYED")
+    end)
+end
 function AH.CalculateCommodityDeposit(id, duration, n) return World.items[id].vendor * n * duration end

@@ -185,6 +185,18 @@ return function(t)
     local why
     for _, r in ipairs(run.list.data) do if r.left then why = r.reason end end
     has("shown why", why, "left out")
+    -- Results
+    MR.db.ledger, ns.db.vendored = {}, {}
+    MR:Fire("LEDGER_UPDATED")
+    host:Show("results") settle()
+    local res = host.views.results
+    has("nothing yet", res.list.empty:GetText(), "Nothing sold")
+    table.insert(MR.Ledger:Sold(), { t = time(), id = LINEN, name = "Linen Cloth", qty = 3, gross = 300, cut = 15, cost = 100, covered = 3 })
+    MR:Fire("LEDGER_UPDATED") settle()
+    has("group", res.list.rows[1].name:GetText(), "Cloth")
+    check("profit", res.list.rows[1].profit:GetText(), MR.Money(185, true))
+    has("all together", res.sum:GetText(), MR.Money(285, true))
+    res.pick.buttons[2]:Click() check("30 days", ns.Get("resultDays"), 30)
     -- Every row's tooltip, the help and the settings page
     for _, f in ipairs(World.frames) do
         if f.__s.OnEnter then f.__s.OnEnter(f) end

@@ -81,6 +81,9 @@ local function CreatePanel()
     y = y - 26
     Check(y, "hideCreated", "Hide \"Auction created.\" in chat", "The game repeats it for every single item. Only hidden for posts Advanced Market Tool reports itself (\"Posted 12x ...\"); auctions from other windows still show it.")
 
+    y = y - 26
+    Check(y, "vendorButton", "At a merchant: button to sell what you bought for less than it pays", "Shown on top of the merchant's window when there is something to sell. Sells only what you bought at the auction house for less than a merchant pays.")
+
     y = y - 46
     Label(x, y, "The \"Do next\" button", "GameFontNormal")
     y = y - 20

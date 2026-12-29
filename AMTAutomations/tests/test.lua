@@ -697,6 +697,115 @@ test("deposit of a cancel", function()
     check("counted", E.lost, 20)
 end)
 
+local function sold(id, qty, gross, cut, cost, covered, ago)
+    table.insert(MR.Ledger:Sold(), { t = time() - (ago or 0) * 86400, id = id, name = World.items[id].name, qty = qty, gross = gross, cut = cut, cost = cost, covered = covered })
+end
+test("results", function()
+    reset()
+    ns.db.vendored = {}
+    local cloth, arms = group("Cloth", { LINEN }), group("Arms", { SWORD })
+    sold(LINEN, 10, 1000, 50, 400, 10)
+    sold(LINEN, 10, 1000, 50, nil, nil, 8)
+    sold(SWORD, 1, 5000, 250)
+    table.insert(MR.Ledger:Failed(), { t = time(), id = LINEN, name = "Linen Cloth", qty = 5, kind = "cancelled", deposit = 30 })
+    table.insert(MR.Ledger:Failed(), { t = time(), id = WOOL, name = "Wool Cloth", qty = 5, kind = "expired", deposit = 7 })
+    local r = ns.Results:Get(7)
+    check("groups in order, none last", (r.rows[1].group == cloth or r.rows[1].group == arms) and r.rows[3].group, nil)
+    local by = {}
+    for _, x in ipairs(r.rows) do by[x.group or 0] = x end
+    check("income after the cut", by[cloth].money, 950) check("profit less deposits", by[cloth].profit, 520)
+    check("lost", by[cloth].lost, 30) check("cancelled", by[cloth].cancelled, 1)
+    check("cost not known", by[arms].profit, nil) check("how many", by[arms].unknown, 1)
+    check("only a loss", by[0].profit, -7) check("total", r.total.money, 5700) check("total profit", r.total.profit, 513)
+    r = ns.Results:Get(30)
+    for _, x in ipairs(r.rows) do by[x.group or 0] = x end
+    check("30 days", by[cloth].money, 1900) check("known part only", by[cloth].profit, 520) check("unknown part", by[cloth].unknown, 10)
+    -- Something crafted: what its materials cost now
+    local was = MR.Crafting.Analyze
+    MR.Crafting.Analyze = function(_, id) if id == SWORD then return { missing = 0, cost = 1000, yield = 1 } end end
+    sold(SWORD, 2, 10000, 500, 4000, 1)
+    r = ns.Results:Get(7)
+    for _, x in ipairs(r.rows) do by[x.group or 0] = x end
+    -- 4750 - 1000; and of 9500 for two: 4750 - 4000 bought, 4750 - 1000 crafted
+    check("crafted", by[arms].profit, 3750 + 750 + 3750) check("about", by[arms].about, true)
+    MR.Crafting.Analyze = was
+    -- A filter that has let go of the item
+    reset()
+    local id = G:New("Snipes")
+    G:SetFilter(id, "dbminbuyout < vendorsell")
+    check("not by price", ns.Results:Group(LINEN), nil)
+    ns.Log("buy", LINEN, 1, 5, id)
+    check("stays with the group that bought it", ns.Results:Group(LINEN), id)
+    local hand = group("Hand", { LINEN })
+    check("put in by hand counts", ns.Results:Group(LINEN), hand)
+    G:Delete(hand) G:Delete(id)
+    check("deleted", ns.Results:Group(LINEN), nil)
+end)
+
+test("cheap buys to a merchant", function()
+    reset()
+    ns.db.vendored, ns.db.vendoredLots, World.used, World.buyback = {}, {}, 0, {}
+    World.Event("AUCTION_HOUSE_CLOSED") World.open = false
+    local L, V = MR.Ledger, ns.Vendor
+    local function bought(id, n, each) World.now = World.now + 5 L:AddBuy(id, n, n * each) end
+    bought(LINEN, 20, 8)  -- a merchant pays 10
+    bought(LINEN, 5, 15)  -- more than a merchant pays
+    bought(WOOL, 4, 30)   -- the same: nothing to gain
+    World.bags = { { id = LINEN, n = 20 }, { id = LINEN, n = 5 }, { id = WOOL, n = 4 }, { id = SWORD, n = 1 } }
+    local f = V:Find()
+    check("only what was cheap", f.n, 20) check("one kind", #f, 1) check("money", f.money, 200) check("cost", f.cost, 160)
+    V:Sell() World.Wait(1)
+    check("not without a merchant", World.used, 0) check("still there", World.bags[1].n, 20)
+    World.Merchant(true) World.Wait(0.5)
+    local b = AMTAutomationsVendorButton
+    check("button", b:IsShown(), true) has("says", b:GetText(), "20 cheap buys")
+    b.__s.OnEnter(b)
+    b:Click() World.Wait(3)
+    check("sold", World.bags[1], nil) check("nothing else", #World.buyback, 1)
+    check("rest stays", World.bags[2].n + World.bags[3].n + World.bags[4].n, 10)
+    check("button gone", b:IsShown(), false)
+    check("noted", ns.db.vendored[1].money - ns.db.vendored[1].cost, 40)
+    local r = ns.Results:Get(7)
+    check("in the results", r.total.profit, 40) check("as sold to a merchant", r.total.vendor, 20)
+    -- Looted afterwards: not a cheap buy
+    World.bags[1] = { id = LINEN, n = 20 }
+    check("each purchase once", V:Find().n, 0)
+    -- Whole stacks only
+    bought(LINEN, 12, 5)
+    World.bags = { { id = LINEN, n = 20 }, { id = LINEN, n = 10 } }
+    f = V:Find()
+    check("stacks that fit", f.n, 10) check("the rest is told", f[1].over, 2)
+    -- Rules that want it
+    local g = group("Cloth", { LINEN }, { buy = { stock = 25 } })
+    G:SetMode(g, "post", "off")
+    check("keeps what the buy rule wants", V:Find().n, 0)
+    World.bags[3] = { id = LINEN, n = 5 }
+    check("and sells what is over", V:Find().n, 10)
+    G:SetMode(g, "post", "own")
+    check("a post rule sells it", V:Find().n, 0)
+    G:Delete(g)
+    World.bags = { { id = LINEN, n = 10, bound = true } } check("bound", V:Find().n, 0)
+    World.bags = { { id = LINEN, n = 10, link = "|Hitem:2589|h[Linen Cloth of the Bear]|h" } } check("another version", V:Find().n, 0)
+    -- Closed half way: nothing may be used outside the merchant's window
+    bought(LINEN, 100, 5)
+    World.bags = {} for i = 1, 20 do World.bags[i] = { id = LINEN, n = 5 } end
+    World.Merchant(false) World.Merchant(true) World.Wait(0.5)
+    World.buyback = {}
+    V:Sell() World.Wait(1)
+    World.Merchant(false) World.Wait(5)
+    local n = #World.buyback
+    check("some sold", n > 0 and n < 12, true) check("none used", World.used, 0) check("over", V.run, nil)
+    World.Merchant(true) V:Sell() World.Wait(20)
+    check("as many as can be bought back", #World.buyback - n, 12)
+    -- One the merchant won't take
+    bought(WOOL, 4, 3) World.bags = { { id = WOOL, n = 4 } }
+    local before = #ns.db.vendored
+    World.wontBuy = true V:Sell() World.Wait(5) World.wontBuy = nil
+    check("gives up", V.run, nil) check("not noted", #ns.db.vendored, before)
+    ns.Set("vendorButton", false) World.Wait(0.5) check("turned off", b:IsShown(), false)
+    World.Merchant(false)
+end)
+
 test("preview", function()
     reset()
     World.Event("AUCTION_HOUSE_CLOSED") World.open = false
