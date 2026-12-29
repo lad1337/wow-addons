@@ -83,6 +83,18 @@ function Sellers:Look(id, rows)
     ns.Fire("SELLERS")
 end
 
+-- /who for one name. From a click: the game may not take it otherwise.
+-- WhoTip Forever shows the answer in its window, else it comes in chat.
+function Sellers:Who(name)
+    local slash = SlashCmdList.WHOTIPFOREVER
+    if slash then return slash(name) end
+    if not (C_FriendList and C_FriendList.SendWho) then return ns.Print("This game version has no /who for addons.") end
+    -- Without the realm, and quoted: names can have spaces.
+    local ok = pcall(C_FriendList.SendWho, '"' .. (name:match("^(.+)%-[^%-]*$") or name) .. '"',
+        Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Chat or nil)
+    if not ok then ns.Print("The game didn't take the /who for " .. name .. ".") end
+end
+
 function Sellers:Forget(name)
     ns.db.sellers[name] = nil
     ns.Fire("SELLERS")

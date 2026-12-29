@@ -129,6 +129,14 @@ return function(t)
     local ann = host.views.sellers.list.rows[1]
     has("matched", ann.what:GetText(), "matched you 1x")
     ann.__s.OnEnter(ann)
+    local asked
+    C_FriendList = { SendWho = function(q) asked = q end }
+    ann.who:Click()
+    check("who", asked, '"Ann"')
+    ns.Sellers:Who("Two Words-Some Realm") check("without the realm", asked, '"Two Words"')
+    SlashCmdList.WHOTIPFOREVER = function(n) asked = "tip " .. n end
+    ann.who:Click() check("WhoTip's window", asked, "tip Ann")
+    SlashCmdList.WHOTIPFOREVER = nil
     ann:Click("RightButton") settle()
     check("forgotten", ns.db.sellers.Ann, nil)
     -- Leaving one out
