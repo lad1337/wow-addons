@@ -1269,12 +1269,19 @@ local function resultsView(parent)
     view.list = groups.list
 
     local function name(r) return (r.id and MR.ItemEntry(r.id).name or r.name or ""):lower() end
+    local W = ns.Results.WEIGHTS
+    local function scoreText(v) return (v >= 65 and "|cff40c057" or v >= 45 and "|cffffd100" or BAD) .. math.floor(v + 0.5) .. "|r" end
     local items = makeList({ "name", "Item", nil, itemName, name }, {
-        { "note", "Stands out", 136, function(r) return r.warn and BAD .. r.note .. "|r" or r.note end,
+        { "note", "Stands out", 124, function(r) return r.warn and BAD .. r.note .. "|r" or r.note end,
             function(r) return r.note ~= "" and (r.warn and 1 or 0) or nil end, side = "LEFT",
             help = "Red: worth a look at the group's rules, or at whether to sell this at all.\n\nSells at a loss: less came in than the items cost, with the lost deposits.\nCame back unsold: auctions came back and none sold.\nDeposits eat ...%: that much of the profit went to lost deposits (from 25%).\nMostly expires: more ran out of time than sold.\nBest earner: the most profit in this group." },
+        { "score", "Score", 48, function(r) return r.score and scoreText(r.score) or "-" end, function(r) return r.score end,
+            help = "0 to 100: how much this is worth making and posting again, next to the other items in this group.\n\n"
+                .. "Profit each, against the group's best: up to " .. W.each .. "\nHow many sold, against the group's best: up to " .. W.sold
+                .. "\nHow much of it sells: up to " .. W.rate .. "\nProfit not lost to deposits: up to " .. W.kept
+                .. "\n\nWith few auctions, how much of it sells counts more carefully. At a loss, or none sold: 0. Point at an item to see its points." },
         { "rate", "Sells", 56, function(r) return r.rate and math.floor(100 * r.rate + 0.5) .. "%" or "-" end, function(r) return r.rate end,
-            help = "Of the items that sold or came back, how many sold. Cancelled auctions count as come back, so cancelling often makes this low." },
+            help = "Of the items that sold or ran out of time, how many sold. Auctions you cancelled don't count, however often you post them again." },
         { "each", "Profit each", 96, function(r) return r.each and signed(r, r.each) or r.sold > 0 and "?" or "-" end, function(r) return r.each end,
             help = "Profit per item sold, with the lost deposits taken off." },
         { "profit", "Profit", 112, profit, function(r) return r.profit end },
@@ -1294,6 +1301,12 @@ local function resultsView(parent)
             pair("Bought for, each", r.bought > 0 and cash(r.spent / r.bought))
             pair("Spent buying", r.spent > 0 and cash(r.spent))
             pair("Deposits lost", r.lost > 0 and cash(r.lost))
+            if r.points then
+                GameTooltip:AddLine("Score " .. math.floor(r.score + 0.5) .. " of 100", 1, 0.82, 0)
+                for _, p in ipairs({ { "each", "Profit each" }, { "sold", "How many sold" }, { "rate", "How much of it sells" }, { "kept", "Not lost to deposits" } }) do
+                    pair(p[2], ("%.0f of %d"):format(r.points[p[1]], W[p[1]]))
+                end
+            end
             caveats(r)
             if r.id then GameTooltip:AddLine("Click: open it in Browse", 0.6, 0.6, 0.6) end
             GameTooltip:Show()

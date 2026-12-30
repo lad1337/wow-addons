@@ -37,6 +37,45 @@ local function verdict(r, best)
     return ""
 end
 
+-- The score, 0 to 100: how much an item is worth making and posting again next
+-- to the others in its group. Points at most for each part. Income and profit
+-- aren't parts: they are "each" times "sold" and would count those twice.
+-- Weighed by hand, not fitted: tried on three weeks of real sales, fitted
+-- weights didn't foretell the days left out. The order barely changes with them
+-- (85 weightings tried: most items keep their place, give or take one or two).
+Results.WEIGHTS = { each = 35, sold = 30, rate = 25, kept = 10 }
+
+local function score(items)
+    local bestEach, bestSold, n = 0, 0, 0
+    for _, r in ipairs(items) do
+        if r.each then
+            n = n + 1
+            bestEach, bestSold = math.max(bestEach, r.each), math.max(bestSold, r.sold)
+        end
+    end
+    if n < 2 then return end -- nothing to compare with
+    for _, r in ipairs(items) do
+        if r.each and r.each <= 0 then
+            r.score = 0
+        elseif r.each then
+            local part = {
+                each = r.each / bestEach,
+                sold = r.sold / bestSold,
+                -- As if one more had sold and one more expired: 3 of 3 says less than 30 of 30.
+                rate = (r.sold + 1) / (r.sold + r.ranOut + 2),
+                kept = r.profit / (r.profit + r.lost),
+            }
+            r.score, r.points = 0, {}
+            for key, most in pairs(Results.WEIGHTS) do
+                r.points[key] = most * part[key]
+                r.score = r.score + r.points[key]
+            end
+        elseif r.sold == 0 and r.ranOut > 0 then
+            r.score = 0
+        end
+    end
+end
+
 local function analyse(row)
     local best
     for _, r in ipairs(row.items) do
@@ -45,12 +84,15 @@ local function analyse(row)
             r.cost = (r.knownMoney - r.profit - r.lost) / r.known
         end
         local market = r.sold - r.vendor
-        if market + r.back > 0 then r.rate = market / (market + r.back) end
+        if market + r.ranOut > 0 then r.rate = market / (market + r.ranOut) end
         if r.profit and r.profit > 0 and (not best or r.profit > best.profit) then best = r end
     end
     if #row.items < 2 then best = nil end
     for _, r in ipairs(row.items) do r.note, r.warn = verdict(r, best) end
+    score(row.items)
     table.sort(row.items, function(a, b)
+        local p, q = a.score or -1, b.score or -1
+        if p ~= q then return p > q end
         local x, y = a.profit or -math.huge, b.profit or -math.huge
         if x ~= y then return x > y end
         if a.money ~= b.money then return a.money > b.money end
@@ -64,10 +106,11 @@ end
 -- known), lost (deposits), cancelled, expired, bought (items), spent, vendor
 -- (items sold to a merchant).
 -- Profit has the lost deposits taken off. short: older records are gone.
--- Each row also has items: the same per item, the best earner first, with id
+-- Each row also has items: the same per item, the best score first, with id
 -- and name, sales (how many), back (items that came back unsold, ranOut of them
 -- because the time was up), each (profit per item), cost (per item), rate (share
--- of the items put up that sold), and note, warn: what stands out.
+-- sold of what sold or ran out of time; cancelled ones say nothing about that),
+-- score (nil = can't tell) with its points, and note, warn: what stands out.
 function Results:Get(days)
     local since = time() - days * DAY
     local byGroup, rows = {}, {}

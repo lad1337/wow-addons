@@ -739,7 +739,7 @@ test("results", function()
     check("best first", it[LINEN].place, 1) check("loss after it", it[WOOL].place, 2) check("not known last", it[SWORD].place, 3)
     check("item's group", it[WOOL].of, mix)
     check("item profit", it[LINEN].profit, 500) check("each", it[LINEN].each, 50) check("cost each", it[LINEN].cost, 40)
-    check("sells", it[LINEN].rate, 10 / 15) check("best", it[LINEN].note, "best earner")
+    check("cancelled doesn't count", it[LINEN].rate, 1) check("best", it[LINEN].note, "best earner")
     check("loss", it[WOOL].note, "sells at a loss") check("in red", it[WOOL].warn, true)
     check("unknown cost", it[SWORD].note, "cost not known") check("no each", it[SWORD].each, nil)
     check("no id", it["Odd Thing"].note, "came back unsold") check("no id, no group", it["Odd Thing"].of, nil)
@@ -757,6 +757,22 @@ test("results", function()
     it = items()[LINEN]
     check("part known", it.profit, 100) check("each of those", it.each, 50) check("their cost", it.cost, 50)
     check("alone isn't best", it.note, "")
+    check("alone has no score", it.score, nil)
+    MR.db.ledger = {}
+    sold(LINEN, 10, 1000, 0, 0, 10)               -- 100 each
+    sold(WOOL, 5, 1000, 0, 0, 5)                  -- 200 each, 80 lost: 184
+    table.insert(MR.Ledger:Failed(), { t = time(), id = WOOL, name = "Wool Cloth", qty = 5, kind = "expired", deposit = 80 })
+    sold(SWORD, 1, 100, 0, 500, 1)
+    it = items()
+    local function near(name, got, want) check(name, math.floor(got * 100 + 0.5), math.floor(want * 100 + 0.5)) end
+    near("score", it[LINEN].score, 35 * 100 / 184 + 30 + 25 * 11 / 12 + 10)
+    near("half as many, half expired", it[WOOL].score, 35 + 15 + 25 * 6 / 12 + 10 * 920 / 1000)
+    check("a loss", it[SWORD].score, 0) check("best score first", it[LINEN].place, 1)
+    table.insert(MR.Ledger:Failed(), { t = time(), id = WOOL, name = "Wool Cloth", qty = 90, kind = "cancelled" })
+    near("cancelling changes nothing", items()[WOOL].score, it[WOOL].score)
+    local all = 0
+    for _, w in pairs(ns.Results.WEIGHTS) do all = all + w end
+    check("weights", all, 100)
     MR.db.ledger = {}
     G:Delete(mix)
     cloth, arms = group("Cloth", { LINEN }), group("Arms", { SWORD })
