@@ -8,7 +8,7 @@
 --   Decide.lua   what a rule says to do, from prices and listings (no game calls)
 --   Engine.lua   a run: looks items up, builds the list, does one action per press
 --   Sellers.lua  who else sells what we sell
---   Results.lua  what each group earned, from AMT's records
+--   Results.lua  what each group and each of its items earned, from AMT's records
 --   Vendor.lua   the button at a merchant for what was bought under vendor price
 --   UI.lua       the Automations tab in AMT's window
 --   Options.lua  settings page

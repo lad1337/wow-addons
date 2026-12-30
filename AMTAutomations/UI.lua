@@ -1139,91 +1139,205 @@ local function resultsView(parent)
         function() return ns.Get("resultDays") end, function(v) ns.Set("resultDays", v) view:Refresh() end, 76)
     pick:SetPoint("TOPLEFT", 0, 0)
     view.pick = pick
+    local back = UI.Button(view, "< All groups", 96, 22, "ghost")
+    back:SetPoint("LEFT", pick, "RIGHT", 8, 0)
+    back:SetScript("OnClick", function() view:Open(nil) end)
+    view.back = back
     local sum = UI.Text(view, 12, C.text2)
-    sum:SetPoint("LEFT", pick, "RIGHT", 12, 0)
-    sum:SetPoint("RIGHT", view, "RIGHT", -4, 0)
     view.sum = sum
 
-    -- From the right; the group's name gets what is left.
-    local COLUMNS = {
-        { "spent", "Spent buying", 104 }, { "lost", "Deposits lost", 100 }, { "profit", "Profit", 116 }, { "money", "Income", 110 }, { "sold", "Sold", 64 },
-    }
-    local function columns(row, make)
-        local at = -8
-        for _, col in ipairs(COLUMNS) do
-            local t = make(col)
-            t:SetPoint("RIGHT", row, "RIGHT", at, 0)
-            t:SetWidth(col[3] * K())
-            row[col[1]] = t
-            at = at - (col[3] + 8) * K()
-        end
-        row.name = make({ "name", "Group" }, "LEFT")
-        row.name:SetPoint("LEFT", row, "LEFT", 8, 0)
-        row.name:SetPoint("RIGHT", row, "RIGHT", at, 0)
-    end
-    local head = CreateFrame("Frame", nil, view)
-    head:SetPoint("TOPLEFT", 0, -28 * K())
-    head:SetPoint("RIGHT", view, "RIGHT", -12, 0) -- as the rows, beside the scroll bar
-    head:SetHeight(20 * K())
-    columns(head, function(col, side)
-        local t = UI.Text(head, 11, C.muted, side or "RIGHT")
-        t:SetText(col[2])
-        return t
-    end)
-
     local function cash(v) return (v or 0) ~= 0 and MR.Money(math.floor(v + 0.5), true) or "-" end
+    local function signed(r, v)
+        local text = (r.about and "~" or "") .. MR.Money(math.floor(v + 0.5), true)
+        return v < 0 and (BAD .. "loss|r " .. text) or text
+    end
     local function profit(r)
         if not r.profit then return r.sold > 0 and "?" or "-" end
-        local text = (r.about and "~" or "") .. MR.Money(math.floor(r.profit + 0.5), true)
-        return r.profit < 0 and (BAD .. "loss|r " .. text) or text
+        return signed(r, r.profit)
     end
-    local function groupName(r) return r.group and Groups:Path(r.group) or "Not in a group" end
+    local function count(n) return n > 0 and MR.Commas(n) or "-" end
+    local function groupName(group) return group and Groups:Path(group) or "Not in a group" end
+    local function itemName(r) return r.id and (coloredName(r.id)) or r.name or "Unknown item" end
 
-    local list = UI.List(view, {
-        rowHeight = 26,
-        createRow = function(row)
-            columns(row, function(col, side) return UI.Text(row, 12, col[1] == "name" and C.text or C.text2, side or "RIGHT") end)
-        end,
-        updateRow = function(row, r)
-            row.name:SetText(groupName(r))
-            row.sold:SetText(r.sold > 0 and MR.Commas(r.sold) or "-")
-            row.money:SetText(cash(r.money))
-            row.profit:SetText(profit(r))
-            row.lost:SetText(cash(r.lost))
-            row.spent:SetText(cash(r.spent))
-        end,
-        onClick = function() end,
+    -- What a row's tooltip says about its numbers.
+    local function line(text) GameTooltip:AddLine(text, 1, 1, 1, true) end
+    local function details(r)
+        if r.sold > 0 then line(plural(r.sold, "item") .. " sold" .. (r.vendor > 0 and ", " .. MR.Commas(r.vendor) .. " of them to a merchant" or "")) end
+        if r.bought > 0 then line(plural(r.bought, "item") .. " bought") end
+        if r.cancelled + r.expired > 0 then line(plural(r.cancelled, "auction") .. " cancelled, " .. MR.Commas(r.expired) .. " expired") end
+    end
+    local function caveats(r)
+        if r.about then line("~ Partly worked out: for items you didn't buy but can craft, what the materials cost today.") end
+        if r.unknown > 0 then line("What " .. plural(r.unknown, "sold item") .. " cost you isn't known (found, or bought before AMT kept records): not in the profit.") end
+    end
+
+    -- A list under column titles. columns: from the right, { key, title, width,
+    -- text(row), sort value(row), help }; what is left goes to the first one, main.
+    local function makeList(main, columns, opts)
+        local box = CreateFrame("Frame", nil, view)
+        box:SetPoint("TOPLEFT", 0, -28 * K())
+        box:SetPoint("BOTTOMRIGHT", 0, 48 * K())
+        local function lay(row, make)
+            local at = -8
+            for _, col in ipairs(columns) do
+                local t = make(col, col.side or "RIGHT")
+                t:SetPoint("RIGHT", row, "RIGHT", at, 0)
+                t:SetWidth(col[3] * K())
+                row[col[1]] = t
+                at = at - (col[3] + 8) * K()
+            end
+            row.name = make(main, "LEFT")
+            row.name:SetPoint("LEFT", row, "LEFT", 8, 0)
+            row.name:SetPoint("RIGHT", row, "RIGHT", at, 0)
+        end
+        local head = CreateFrame("Frame", nil, box)
+        head:SetPoint("TOPLEFT")
+        head:SetPoint("RIGHT", box, "RIGHT", -12, 0) -- as the rows, beside the scroll bar
+        head:SetHeight(20 * K())
+        box.head = head
+        lay(head, function(col, side)
+            local b = CreateFrame("Button", nil, head)
+            b:SetHeight(20 * K())
+            b.t = UI.Text(b, 11, C.muted, side)
+            b.t:SetAllPoints()
+            b.t:SetText(col[2])
+            if opts.sorts then
+                b:SetScript("OnClick", function()
+                    if box.by == col then box.up = not box.up else box.by, box.up = col, col == main end
+                    box:SetRows(box.rows)
+                end)
+            end
+            if col.help then UI.ColumnHelp(b, col.help, opts.sorts) end
+            return b
+        end)
+        local list = UI.List(box, {
+            rowHeight = 26,
+            createRow = function(row)
+                lay(row, function(col, side) return UI.Text(row, 12, col == main and C.text or C.text2, side) end)
+            end,
+            updateRow = function(row, r)
+                row.name:SetText(main[4](r))
+                for _, col in ipairs(columns) do row[col[1]]:SetText(col[4](r)) end
+            end,
+            onClick = opts.onClick,
+            onEnter = opts.onEnter,
+        })
+        list:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
+        list:SetPoint("BOTTOMRIGHT")
+        list.empty:SetWidth(460)
+        box.list = list
+
+        function box:SetRows(rows)
+            self.rows = rows
+            local by = self.by
+            if by then
+                local data, place = {}, {}
+                for i, r in ipairs(rows) do data[i], place[r] = r, i end
+                table.sort(data, function(a, b)
+                    local x, y = by[5](a), by[5](b)
+                    if x == y then return place[a] < place[b] end
+                    if x == nil or y == nil then return y == nil end -- not known: last
+                    if self.up then return x < y end
+                    return x > y
+                end)
+                rows = data
+            end
+            for _, col in ipairs(columns) do head[col[1]].t:SetTextColor(unpack(col == by and C.text or C.muted)) end
+            head.name.t:SetTextColor(unpack(main == by and C.text or C.muted))
+            list:SetData(rows)
+        end
+        return box
+    end
+
+    local groups = makeList({ "name", "Group", nil, function(r) return groupName(r.group) end }, {
+        { "spent", "Spent buying", 104, function(r) return cash(r.spent) end },
+        { "lost", "Deposits lost", 100, function(r) return cash(r.lost) end },
+        { "profit", "Profit", 116, profit },
+        { "money", "Income", 110, function(r) return cash(r.money) end },
+        { "sold", "Sold", 64, function(r) return count(r.sold) end },
+    }, {
+        onClick = function(r) view:Open({ group = r.group }) end,
         onEnter = function(r, row)
             GameTooltip:SetOwner(row, "ANCHOR_CURSOR_RIGHT", 16, -8)
-            GameTooltip:AddLine(groupName(r))
-            local function line(text) GameTooltip:AddLine(text, 1, 1, 1, true) end
-            if r.sold > 0 then line(plural(r.sold, "item") .. " sold" .. (r.vendor > 0 and ", " .. MR.Commas(r.vendor) .. " of them to a merchant" or "")) end
-            if r.bought > 0 then line(plural(r.bought, "item") .. " bought") end
-            if r.cancelled + r.expired > 0 then line(plural(r.cancelled, "auction") .. " cancelled, " .. MR.Commas(r.expired) .. " expired") end
-            if r.about then line("~ Partly worked out: for items you didn't buy but can craft, what the materials cost today.") end
-            if r.unknown > 0 then line("What " .. plural(r.unknown, "sold item") .. " cost you isn't known (found, or bought before AMT kept records): not in the profit.") end
+            GameTooltip:AddLine(groupName(r.group))
+            details(r)
+            caveats(r)
+            GameTooltip:AddLine("Click: its items", 0.6, 0.6, 0.6)
             GameTooltip:Show()
         end,
     })
-    list:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
-    list:SetPoint("BOTTOMRIGHT", 0, 48 * K())
-    list.empty:SetWidth(460)
-    list.empty:SetText("Nothing sold, bought or lost in this time.\n\nSales count once you take their money from the mailbox.")
-    view.list = list
+    view.list = groups.list
+
+    local function name(r) return (r.id and MR.ItemEntry(r.id).name or r.name or ""):lower() end
+    local items = makeList({ "name", "Item", nil, itemName, name }, {
+        { "note", "Stands out", 136, function(r) return r.warn and BAD .. r.note .. "|r" or r.note end,
+            function(r) return r.note ~= "" and (r.warn and 1 or 0) or nil end, side = "LEFT",
+            help = "Red: worth a look at the group's rules, or at whether to sell this at all.\n\nSells at a loss: less came in than the items cost, with the lost deposits.\nCame back unsold: auctions came back and none sold.\nDeposits eat ...%: that much of the profit went to lost deposits (from 25%).\nMostly expires: more ran out of time than sold.\nBest earner: the most profit in this group." },
+        { "rate", "Sells", 56, function(r) return r.rate and math.floor(100 * r.rate + 0.5) .. "%" or "-" end, function(r) return r.rate end,
+            help = "Of the items that sold or came back, how many sold. Cancelled auctions count as come back, so cancelling often makes this low." },
+        { "each", "Profit each", 96, function(r) return r.each and signed(r, r.each) or r.sold > 0 and "?" or "-" end, function(r) return r.each end,
+            help = "Profit per item sold, with the lost deposits taken off." },
+        { "profit", "Profit", 112, profit, function(r) return r.profit end },
+        { "money", "Income", 100, function(r) return cash(r.money) end, function(r) return r.money end },
+        { "sold", "Sold", 56, function(r) return count(r.sold) end, function(r) return r.sold end },
+    }, {
+        sorts = true,
+        onClick = function(r) if r.id then MR.MainFrame:ShowItem(r.id) end end,
+        onEnter = function(r, row)
+            GameTooltip:SetOwner(row, "ANCHOR_CURSOR_RIGHT", 16, -8)
+            GameTooltip:AddLine(itemName(r))
+            details(r)
+            local function pair(text, v) if v then GameTooltip:AddDoubleLine(text, v, 0.6, 0.6, 0.6, 1, 1, 1) end end
+            pair("Sold for, each (after the cut)", r.sold > 0 and cash(r.money / r.sold))
+            pair("Cost, each", r.cost and (r.about and "~" or "") .. cash(r.cost))
+            pair("Profit on what it cost", r.cost and r.cost > 0 and math.floor(100 * r.each / r.cost + 0.5) .. "%")
+            pair("Bought for, each", r.bought > 0 and cash(r.spent / r.bought))
+            pair("Spent buying", r.spent > 0 and cash(r.spent))
+            pair("Deposits lost", r.lost > 0 and cash(r.lost))
+            caveats(r)
+            if r.id then GameTooltip:AddLine("Click: open it in Browse", 0.6, 0.6, 0.6) end
+            GameTooltip:Show()
+        end,
+    })
+    view.items = items
     local note = UI.Text(view, 11, C.muted)
     note:SetPoint("BOTTOMLEFT", 2, 4)
     note:SetPoint("RIGHT", view, "RIGHT", -4, 0)
     note:SetWordWrap(true)
     view.note = note
 
+    -- at: { group = id, or nil for "Not in a group" }; nil: all groups.
+    function view:Open(at)
+        self.at = at
+        items.list.offset = 0
+        self:Refresh()
+    end
+
     function view:Refresh()
         pick:Refresh()
+        local at = self.at
+        if at and at.group and not Groups:Get(at.group) then at = nil self.at = nil end
         local res = ns.Results:Get(ns.Get("resultDays"))
-        local t = res.total
-        sum:SetText(#res.rows == 0 and "" or "All together: income " .. cash(t.money) .. ", profit " .. profit(t) .. ", deposits lost " .. cash(t.lost) .. ", spent " .. cash(t.spent))
+        local t, title = res.total, "All together"
+        if at then
+            t, title = nil, groupName(at.group)
+            for _, r in ipairs(res.rows) do if r.group == at.group then t = r end end
+        end
+        back:SetShown(at ~= nil)
+        groups:SetShown(not at)
+        items:SetShown(at ~= nil)
+        sum:ClearAllPoints()
+        sum:SetPoint("LEFT", at and back or pick, "RIGHT", 12, 0)
+        sum:SetPoint("RIGHT", view, "RIGHT", -4, 0)
+        local some = t and #res.rows > 0
+        sum:SetText(some and title .. ": income " .. cash(t.money) .. ", profit " .. profit(t) .. ", deposits lost " .. cash(t.lost) .. ", spent " .. cash(t.spent)
+            or at and title or "")
         note:SetText("This character, from AMT's records; mail counts once you take it. Income is after the auction house cut. Profit is what is left after what the sold items cost and the lost deposits; what you bought and still have isn't in it."
             .. (res.short and " " .. BAD .. "AMT keeps the last " .. MR.Commas(ns.Results.KEPT) .. " records, so the oldest days are missing here.|r" or ""))
-        list:SetData(res.rows)
+        local none = "Nothing sold, bought or lost in this time.\n\nSales count once you take their money from the mailbox."
+        groups.list.empty:SetText(none)
+        items.list.empty:SetText(none)
+        if at then items:SetRows(t and t.items or {}) else groups:SetRows(res.rows) end
     end
     return view
 end

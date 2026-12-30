@@ -720,6 +720,47 @@ test("results", function()
     r = ns.Results:Get(30)
     for _, x in ipairs(r.rows) do by[x.group or 0] = x end
     check("30 days", by[cloth].money, 1900) check("known part only", by[cloth].profit, 520) check("unknown part", by[cloth].unknown, 10)
+    -- Per item
+    local mix = group("Mix", { LINEN, WOOL, SWORD })
+    MR.db.ledger = {}
+    sold(LINEN, 10, 1000, 50, 400, 10)            -- 550
+    sold(WOOL, 4, 400, 20, 500, 4)                -- -120
+    sold(SWORD, 1, 5000, 250)                     -- cost not known
+    table.insert(MR.Ledger:Failed(), { t = time(), id = LINEN, name = "Linen Cloth", qty = 5, kind = "cancelled", deposit = 50 })
+    table.insert(MR.Ledger:Failed(), { t = time(), name = "Odd Thing", qty = 2, kind = "expired", deposit = 9 })
+    local function items(days)
+        local out = {}
+        for _, x in ipairs(ns.Results:Get(days or 7).rows) do
+            for i, it in ipairs(x.items) do out[it.id or it.name] = it it.place, it.of = i, x.group end
+        end
+        return out
+    end
+    local it = items()
+    check("best first", it[LINEN].place, 1) check("loss after it", it[WOOL].place, 2) check("not known last", it[SWORD].place, 3)
+    check("item's group", it[WOOL].of, mix)
+    check("item profit", it[LINEN].profit, 500) check("each", it[LINEN].each, 50) check("cost each", it[LINEN].cost, 40)
+    check("sells", it[LINEN].rate, 10 / 15) check("best", it[LINEN].note, "best earner")
+    check("loss", it[WOOL].note, "sells at a loss") check("in red", it[WOOL].warn, true)
+    check("unknown cost", it[SWORD].note, "cost not known") check("no each", it[SWORD].each, nil)
+    check("no id", it["Odd Thing"].note, "came back unsold") check("no id, no group", it["Odd Thing"].of, nil)
+    table.insert(MR.Ledger:Failed(), { t = time(), id = LINEN, name = "Linen Cloth", qty = 5, kind = "cancelled", deposit = 170 })
+    check("deposits", items()[LINEN].note, "deposits eat 40%")
+    MR.db.ledger = {}
+    sold(LINEN, 1, 100, 5, 40, 1)
+    table.insert(MR.Ledger:Failed(), { t = time(), id = LINEN, name = "Linen Cloth", qty = 2, kind = "expired", deposit = 1 })
+    check("expires", items()[LINEN].note, "mostly expires")
+    MR.db.ledger = {}
+    MR.Ledger:AddBuy(LINEN, 5, 50)
+    check("only bought", items()[LINEN].note, "bought, none sold")
+    MR.db.ledger = {}
+    sold(LINEN, 4, 400, 0, 100, 2)                -- two of four bought: 100 profit
+    it = items()[LINEN]
+    check("part known", it.profit, 100) check("each of those", it.each, 50) check("their cost", it.cost, 50)
+    check("alone isn't best", it.note, "")
+    MR.db.ledger = {}
+    G:Delete(mix)
+    cloth, arms = group("Cloth", { LINEN }), group("Arms", { SWORD })
+    sold(SWORD, 1, 5000, 250)
     -- Something crafted: what its materials cost now
     local was = MR.Crafting.Analyze
     MR.Crafting.Analyze = function(_, id) if id == SWORD then return { missing = 0, cost = 1000, yield = 1 } end end
