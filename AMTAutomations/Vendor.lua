@@ -52,6 +52,14 @@ local function costOf(lots, n)
     return cost
 end
 
+-- A buy rule that never pays what a merchant does, going by that very price, is
+-- there to sell to one. Its "Have this many" only says how many to buy.
+local function toResell(rule, id, vendor)
+    if not tostring(rule.max or ""):lower():find("vendorsell", 1, true) then return false end
+    local most = ns.Price.Value(rule.max, id)
+    return most ~= nil and most < vendor
+end
+
 -- { { id, name, n, money, cost, stacks = { { bag, slot, n } }, over } }, and the
 -- totals n, money, cost. over: bought cheaply too, but in a stack with others.
 function Vendor:Find()
@@ -78,7 +86,7 @@ function Vendor:Find()
         local group = ns.Results:Group(e.id)
         local buy = group and Groups:Rule(group, "buy")
         -- "Have this many": bought to be kept.
-        if buy and (buy.stock or 0) > 0 then want = math.min(want, Ledger.HaveCount(e.id) - buy.stock) end
+        if buy and (buy.stock or 0) > 0 and not toResell(buy, e.id, vendor) then want = math.min(want, Ledger.HaveCount(e.id) - buy.stock) end
         -- A post rule already says what to do with it.
         if want > 0 and not (group and Groups:Rule(group, "post")) and not MR.Bags:IsSaved(e.id) then
             -- Whole stacks only: the largest that fit.
@@ -205,7 +213,7 @@ local function showTip(self)
         GameTooltip:AddDoubleLine(e.name .. " x" .. e.n, MR.Money(e.money, true) .. " (paid " .. MR.Money(e.cost, true) .. ")", 1, 1, 1, 1, 1, 1)
         if e.over > 0 then GameTooltip:AddLine("  " .. e.over .. " more share a stack with others: split it to sell them", 0.6, 0.6, 0.6, true) end
     end
-    GameTooltip:AddLine("Sells only these, " .. Vendor.STACKS .. " stacks per press at most, so you can still buy them all back. Left out: items with a post rule, the number a buy rule wants you to have, and what is marked Save in AMT's My Bags.", 0.6, 0.6, 0.6, true)
+    GameTooltip:AddLine("Sells only these, " .. Vendor.STACKS .. " stacks per press at most, so you can still buy them all back. Left out: items with a post rule, the number a buy rule wants you to have (unless its maximum is set below vendorsell), and what is marked Save in AMT's My Bags.", 0.6, 0.6, 0.6, true)
     GameTooltip:Show()
 end
 
