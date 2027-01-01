@@ -38,6 +38,7 @@ ns.DEFAULTS = {
     hideCreated = true,  -- no "Auction created." for posts AMT reports itself
     vendorButton = true, -- at a merchant: sell what was bought for less than it pays
     resultDays = 7,      -- how far back Results looks
+    resultGraph = "profit", -- what its graphs show: profit, money, sold, or off
     showSkipped = false, -- list items the rules leave alone, with the reason
 }
 

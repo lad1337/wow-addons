@@ -100,7 +100,28 @@ local function analyse(row)
     end)
 end
 
--- Returns { rows, total, short }. A row: group (nil = in none), sold (items),
+-- When each of the last so many days began, the oldest first, today last.
+function Results.Days(days)
+    local d = date("*t", time())
+    local noon = time({ year = d.year, month = d.month, day = d.day, hour = 12 })
+    local out = {}
+    for i = 1, days do -- from noon, so an hour more or less by the clock change stays in the day
+        d = date("*t", noon - (days - i) * DAY)
+        out[i] = time({ year = d.year, month = d.month, day = d.day, hour = 0 })
+    end
+    return out
+end
+
+-- What a day, a group or an item earned for the graphs; nil = not known.
+-- key: profit, money or sold.
+function Results.DayValue(day, key)
+    if key ~= "profit" then return day[key] end
+    if day.known == 0 and day.sold > 0 and day.lost == 0 then return nil end
+    return day.profit - day.lost
+end
+
+-- Whole days, today and those before it. Returns { rows, total, short, starts }
+-- (starts: when each day began). A row: group (nil = in none), sold (items),
 -- money (after the cut), profit (nil = not known for any), about (partly worked
 -- out from today's material prices), unknown (sold items whose cost isn't
 -- known), lost (deposits), cancelled, expired, bought (items), spent, vendor
@@ -111,14 +132,18 @@ end
 -- because the time was up), each (profit per item), cost (per item), rate (share
 -- sold of what sold or ran out of time; cancelled ones say nothing about that),
 -- score (nil = can't tell) with its points, and note, warn: what stands out.
+-- Rows, items and total have days: [1 = the oldest] = the same numbers for that
+-- day alone, with the lost deposits still in its profit (see DayValue); nil = nothing.
 function Results:Get(days)
-    local since = time() - days * DAY
+    local starts = Results.Days(days)
+    local since = starts[1]
     local byGroup, rows = {}, {}
     local function new(group)
         return { group = group, sold = 0, money = 0, profit = 0, known = 0, unknown = 0, lost = 0, cancelled = 0, expired = 0,
             bought = 0, spent = 0, vendor = 0, sales = 0, back = 0, ranOut = 0, knownMoney = 0 }
     end
     local total = new()
+    total.days = {}
     local groupOf, craft = {}, {}
     local function add(e, fn)
         local id = e.id
@@ -128,7 +153,7 @@ function Results:Get(days)
         local r = byGroup[group]
         if not r then
             r = new(group or nil)
-            r.items, r.byItem = {}, {}
+            r.items, r.byItem, r.days = {}, {}, {}
             byGroup[group] = r
             rows[#rows + 1] = r
         end
@@ -136,13 +161,17 @@ function Results:Get(days)
         local item = r.byItem[which]
         if not item then
             item = new(r.group)
-            item.id, item.name = id, e.name
+            item.id, item.name, item.days = id, e.name, {}
             r.byItem[which] = item
             r.items[#r.items + 1] = item
         end
-        fn(r)
-        fn(item)
-        fn(total)
+        local day = days
+        while day > 1 and e.t < starts[day] do day = day - 1 end
+        for _, x in ipairs({ r, item, total }) do
+            x.days[day] = x.days[day] or new()
+            fn(x)
+            fn(x.days[day])
+        end
     end
     local function crafting(id)
         if not id then return nil end
@@ -210,5 +239,5 @@ function Results:Get(days)
         local x, y = Groups:Rank(a.group), Groups:Rank(b.group)
         return x < y
     end)
-    return { rows = rows, total = total, short = short }
+    return { rows = rows, total = total, short = short, starts = starts }
 end

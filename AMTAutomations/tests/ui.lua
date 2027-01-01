@@ -197,6 +197,30 @@ return function(t)
     check("profit", res.list.rows[1].profit:GetText(), MR.Money(185, true))
     has("all together", res.sum:GetText(), MR.Money(285, true))
     res.pick.buttons[2]:Click() check("30 days", ns.Get("resultDays"), 30)
+    -- Graphs
+    local daily, rank = res.graphs.daily, res.graphs.ranking
+    check("a bar per day", #daily.slots, 30) check("today's bar", daily.slots[30].bar:IsShown(), true)
+    check("no bar", daily.slots[29].bar:IsShown(), false)
+    check("bar of the group", rank.rows[1].value:GetText(), "1.9s")
+    daily.slots[30].__s.OnEnter(daily.slots[30]) daily.slots[1].__s.OnEnter(daily.slots[1]) rank.rows[1].__s.OnEnter(rank.rows[1])
+    res.pick.buttons[1]:Click() check("7 left", daily.slots[8]:IsShown(), false) res.pick.buttons[2]:Click()
+    res.measure.buttons[3]:Click() check("sold", rank.rows[1].value:GetText(), "3") has("its title", daily.title:GetText(), "Items sold per day")
+    res.measure.buttons[4]:Click() check("off", res.graphs:IsShown(), false)
+    res.measure.buttons[1]:Click() check("on again", res.graphs:IsShown(), true)
+    local function bars(...)
+        local r = {}
+        for i, v in ipairs({ ... }) do r[i] = { name = "i" .. i, value = v } end
+        rank:SetData({ title = "", rows = r, format = tostring, color = function() return { 1, 1, 1, 1 } end })
+        local out = {}
+        for _, b in ipairs(rank.rows) do if b:IsShown() then out[#out + 1] = b.value:GetText() end end
+        return table.concat(out, " ")
+    end
+    rank:SetSize(400, (18 + 17 * 4) * math.max(1, MR.UI.FontScale()) + 1)
+    check("all fit", bars(1, -9, 5, 3), "5 3 1 -9") check("biggest, the others as one", bars(1, -9, 5, 3, 2), "5 3 -9 3")
+    rank:SetSize(1000, 600)
+    rank:SetData({ title = "", rows = {}, empty = "none" }) check("no bars", rank.rows[1]:IsShown(), false)
+    res:Refresh()
+    rank.rows[1]:Click() check("a bar opens its group", res.items:IsShown(), true) res.back:Click()
     -- A group's items
     table.insert(MR.Ledger:Sold(), { t = time(), id = WOOL, name = "Wool Cloth", qty = 1, gross = 9000, cut = 0 })
     local home = G:Of(LINEN)

@@ -1146,6 +1146,26 @@ local function resultsView(parent)
     local sum = UI.Text(view, 12, C.text2)
     view.sum = sum
 
+    -- The graphs: what they show, and the two of them above the list.
+    local graphText = label(view, "Graphs", 11, C.muted)
+    local measure = UI.Segmented(view, { { label = "Profit", value = "profit" }, { label = "Income", value = "money" }, { label = "Sold", value = "sold" }, { label = "Off", value = "off" } },
+        function() return ns.Get("resultGraph") end, function(v) ns.Set("resultGraph", v) view:Refresh() end, 64)
+    measure:SetPoint("TOPLEFT", 50 * K(), -30)
+    graphText:SetPoint("RIGHT", measure, "LEFT", -8, 0)
+    view.measure = measure
+    local GRAPH_TOP, GRAPH_H = 60, 140 * K()
+    local graphs = CreateFrame("Frame", nil, view)
+    graphs:SetPoint("TOPLEFT", 0, -GRAPH_TOP)
+    graphs:SetPoint("RIGHT")
+    graphs:SetHeight(GRAPH_H)
+    view.graphs = graphs
+    local daily, ranking = ns.Charts.Days(graphs), ns.Charts.Ranking(graphs)
+    daily:SetPoint("TOPLEFT")
+    daily:SetPoint("BOTTOMRIGHT", graphs, "BOTTOM", -10, 0)
+    ranking:SetPoint("TOPLEFT", graphs, "TOP", 10, 0)
+    ranking:SetPoint("BOTTOMRIGHT", -12, 0)
+    graphs.daily, graphs.ranking = daily, ranking
+
     local function cash(v) return (v or 0) ~= 0 and MR.Money(math.floor(v + 0.5), true) or "-" end
     local function signed(r, v)
         local text = (r.about and "~" or "") .. MR.Money(math.floor(v + 0.5), true)
@@ -1175,8 +1195,12 @@ local function resultsView(parent)
     -- text(row), sort value(row), help }; what is left goes to the first one, main.
     local function makeList(main, columns, opts)
         local box = CreateFrame("Frame", nil, view)
-        box:SetPoint("TOPLEFT", 0, -28 * K())
-        box:SetPoint("BOTTOMRIGHT", 0, 48 * K())
+        function box:Under(y) -- y: how far down the list starts
+            self:ClearAllPoints()
+            self:SetPoint("TOPLEFT", 0, -y)
+            self:SetPoint("BOTTOMRIGHT", 0, 48 * K())
+        end
+        box:Under(GRAPH_TOP)
         local function lay(row, make)
             local at = -8
             for _, col in ipairs(columns) do
@@ -1249,6 +1273,12 @@ local function resultsView(parent)
         return box
     end
 
+    local function groupTip(r)
+        GameTooltip:AddLine(groupName(r.group))
+        details(r)
+        caveats(r)
+        GameTooltip:AddLine("Click: its items", 0.6, 0.6, 0.6)
+    end
     local groups = makeList({ "name", "Group", nil, function(r) return groupName(r.group) end }, {
         { "spent", "Spent buying", 104, function(r) return cash(r.spent) end },
         { "lost", "Deposits lost", 100, function(r) return cash(r.lost) end },
@@ -1259,10 +1289,7 @@ local function resultsView(parent)
         onClick = function(r) view:Open({ group = r.group }) end,
         onEnter = function(r, row)
             GameTooltip:SetOwner(row, "ANCHOR_CURSOR_RIGHT", 16, -8)
-            GameTooltip:AddLine(groupName(r.group))
-            details(r)
-            caveats(r)
-            GameTooltip:AddLine("Click: its items", 0.6, 0.6, 0.6)
+            groupTip(r)
             GameTooltip:Show()
         end,
     })
@@ -1271,6 +1298,26 @@ local function resultsView(parent)
     local function name(r) return (r.id and MR.ItemEntry(r.id).name or r.name or ""):lower() end
     local W = ns.Results.WEIGHTS
     local function scoreText(v) return (v >= 65 and "|cff40c057" or v >= 45 and "|cffffd100" or BAD) .. math.floor(v + 0.5) .. "|r" end
+    local function pair(text, v) if v then GameTooltip:AddDoubleLine(text, v, 0.6, 0.6, 0.6, 1, 1, 1) end end
+    local function itemDetails(r)
+        GameTooltip:AddLine(itemName(r))
+        details(r)
+        pair("Sold for, each (after the cut)", r.sold > 0 and cash(r.money / r.sold))
+        pair("Cost, each", r.cost and (r.about and "~" or "") .. cash(r.cost))
+        pair("Profit on what it cost", r.cost and r.cost > 0 and math.floor(100 * r.each / r.cost + 0.5) .. "%")
+        pair("Bought for, each", r.bought > 0 and cash(r.spent / r.bought))
+        pair("Spent buying", r.spent > 0 and cash(r.spent))
+        pair("Deposits lost", r.lost > 0 and cash(r.lost))
+        if r.points then
+            GameTooltip:AddLine("Score " .. math.floor(r.score + 0.5) .. " of 100", 1, 0.82, 0)
+            for _, p in ipairs({ { "each", "Profit each" }, { "sold", "How many sold" }, { "rate", "How much of it sells" }, { "kept", "Not lost to deposits" } }) do
+                pair(p[2], ("%.0f of %d"):format(r.points[p[1]], W[p[1]]))
+            end
+        end
+        caveats(r)
+        if r.id then GameTooltip:AddLine("Click: open it in Browse", 0.6, 0.6, 0.6) end
+    end
+    local function openItem(r) if r.id then MR.MainFrame:ShowItem(r.id) end end
     local items = makeList({ "name", "Item", nil, itemName, name }, {
         { "note", "Stands out", 124, function(r) return r.warn and BAD .. r.note .. "|r" or r.note end,
             function(r) return r.note ~= "" and (r.warn and 1 or 0) or nil end, side = "LEFT",
@@ -1289,26 +1336,10 @@ local function resultsView(parent)
         { "sold", "Sold", 56, function(r) return count(r.sold) end, function(r) return r.sold end },
     }, {
         sorts = true,
-        onClick = function(r) if r.id then MR.MainFrame:ShowItem(r.id) end end,
+        onClick = openItem,
         onEnter = function(r, row)
             GameTooltip:SetOwner(row, "ANCHOR_CURSOR_RIGHT", 16, -8)
-            GameTooltip:AddLine(itemName(r))
-            details(r)
-            local function pair(text, v) if v then GameTooltip:AddDoubleLine(text, v, 0.6, 0.6, 0.6, 1, 1, 1) end end
-            pair("Sold for, each (after the cut)", r.sold > 0 and cash(r.money / r.sold))
-            pair("Cost, each", r.cost and (r.about and "~" or "") .. cash(r.cost))
-            pair("Profit on what it cost", r.cost and r.cost > 0 and math.floor(100 * r.each / r.cost + 0.5) .. "%")
-            pair("Bought for, each", r.bought > 0 and cash(r.spent / r.bought))
-            pair("Spent buying", r.spent > 0 and cash(r.spent))
-            pair("Deposits lost", r.lost > 0 and cash(r.lost))
-            if r.points then
-                GameTooltip:AddLine("Score " .. math.floor(r.score + 0.5) .. " of 100", 1, 0.82, 0)
-                for _, p in ipairs({ { "each", "Profit each" }, { "sold", "How many sold" }, { "rate", "How much of it sells" }, { "kept", "Not lost to deposits" } }) do
-                    pair(p[2], ("%.0f of %d"):format(r.points[p[1]], W[p[1]]))
-                end
-            end
-            caveats(r)
-            if r.id then GameTooltip:AddLine("Click: open it in Browse", 0.6, 0.6, 0.6) end
+            itemDetails(r)
             GameTooltip:Show()
         end,
     })
@@ -1318,6 +1349,66 @@ local function resultsView(parent)
     note:SetPoint("RIGHT", view, "RIGHT", -4, 0)
     note:SetWordWrap(true)
     view.note = note
+
+    local GRAPH = { profit = "Profit", money = "Income", sold = "Items sold" }
+    local function short(v)
+        if ns.Get("resultGraph") == "sold" then return MR.Commas(v) end
+        v = math.floor(v + 0.5)
+        return v == 0 and "0" or v < 0 and "-" .. MR.MoneyShort(-v) or MR.MoneyShort(v)
+    end
+    -- total: the group's row, or all together; rows: what it is made of.
+    local function drawGraphs(key, total, rows, starts, isItems)
+        local value = ns.Results.DayValue
+        local function color(v) return key ~= "profit" and C.accent or v < 0 and C.bad or C.good end
+        local values, any = {}, false
+        for i = 1, #starts do
+            values[i] = total and total.days[i] and value(total.days[i], key) or 0
+            any = any or values[i] ~= 0
+        end
+        local none
+        if key == "profit" and total and total.sold > 0 and not total.profit then none = "What the sold items cost isn't known."
+        elseif not any then none = "Nothing to show in this time." end
+        local function nameOf(r) return isItems and itemName(r) or groupName(r.group) end
+        daily:SetData({
+            title = GRAPH[key] .. " per day", values = values, format = short, color = color, empty = none,
+            day = function(i) return i == #starts and "today" or date("%b %d", starts[i] + 43200) end,
+            tip = function(i)
+                GameTooltip:AddLine(date("%A, %b %d", starts[i] + 43200))
+                local d = total.days[i]
+                if not d then return line("Nothing sold, bought or lost.") end
+                local p = value(d, "profit")
+                pair("Profit", p and signed(d, p) or "?")
+                pair("Income", cash(d.money))
+                pair("Deposits lost", d.lost > 0 and cash(d.lost))
+                pair("Spent buying", d.spent > 0 and cash(d.spent))
+                details(d)
+                local most = {}
+                for _, r in ipairs(rows) do
+                    local v = r.days[i] and value(r.days[i], key)
+                    if v and v ~= 0 then most[#most + 1] = { nameOf(r), v } end
+                end
+                table.sort(most, function(a, b)
+                    if a[2] ~= b[2] then return a[2] > b[2] end
+                    return a[1] < b[1]
+                end)
+                if #most > 0 then GameTooltip:AddLine(GRAPH[key] .. (isItems and " by item" or " by group"), 1, 0.82, 0) end
+                for n = 1, math.min(5, #most) do pair(most[n][1], short(most[n][2])) end
+                if #most > 5 then GameTooltip:AddLine((#most - 5) .. " more", 0.6, 0.6, 0.6) end
+                caveats(d)
+            end,
+        })
+        local bars = {}
+        for _, r in ipairs(rows) do
+            local v = r[key]
+            if v and v ~= 0 then
+                bars[#bars + 1] = { name = nameOf(r), value = v,
+                    tip = function() if isItems then itemDetails(r) else groupTip(r) end end,
+                    click = function() if isItems then openItem(r) else view:Open({ group = r.group }) end end }
+            end
+        end
+        ranking:SetData({ title = GRAPH[key] .. (isItems and " by item" or " by group"), rows = bars, format = short, color = color,
+            empty = #bars == 0 and (none or "Nothing to show in this time.") or nil })
+    end
 
     -- at: { group = id, or nil for "Not in a group" }; nil: all groups.
     function view:Open(at)
@@ -1350,7 +1441,15 @@ local function resultsView(parent)
         local none = "Nothing sold, bought or lost in this time.\n\nSales count once you take their money from the mailbox."
         groups.list.empty:SetText(none)
         items.list.empty:SetText(none)
-        if at then items:SetRows(t and t.items or {}) else groups:SetRows(res.rows) end
+        local key = ns.Get("resultGraph")
+        measure:Refresh()
+        graphs:SetShown(key ~= "off")
+        local under = GRAPH_TOP + (key ~= "off" and GRAPH_H + 8 or 0)
+        groups:Under(under)
+        items:Under(under)
+        local rows = at and (t and t.items or {}) or res.rows
+        if key ~= "off" then drawGraphs(key, t, rows, res.starts, at ~= nil) end
+        if at then items:SetRows(rows) else groups:SetRows(rows) end
     end
     return view
 end

@@ -710,6 +710,11 @@ test("results", function()
     table.insert(MR.Ledger:Failed(), { t = time(), id = LINEN, name = "Linen Cloth", qty = 5, kind = "cancelled", deposit = 30 })
     table.insert(MR.Ledger:Failed(), { t = time(), id = WOOL, name = "Wool Cloth", qty = 5, kind = "expired", deposit = 7 })
     local r = ns.Results:Get(7)
+    check("a start per day", #r.starts, 7) check("today began", r.starts[7] <= time() and time() - r.starts[7] < 25 * 3600, true)
+    local sum = 0
+    for _, d in pairs(r.total.days) do sum = sum + ns.Results.DayValue(d, "profit") end
+    check("the days add up", sum, r.total.profit) check("all of it today", r.total.days[7].money, 5700)
+    check("nothing yesterday", r.total.days[6], nil)
     check("groups in order, none last", (r.rows[1].group == cloth or r.rows[1].group == arms) and r.rows[3].group, nil)
     local by = {}
     for _, x in ipairs(r.rows) do by[x.group or 0] = x end
@@ -719,6 +724,8 @@ test("results", function()
     check("only a loss", by[0].profit, -7) check("total", r.total.money, 5700) check("total profit", r.total.profit, 513)
     r = ns.Results:Get(30)
     for _, x in ipairs(r.rows) do by[x.group or 0] = x end
+    check("8 days ago", by[cloth].days[22].money, 950) check("cost not known that day", ns.Results.DayValue(by[cloth].days[22], "profit"), nil)
+    for _, s in ipairs({ { 9, 3, 5 }, { 3, 3, 1 }, { 1000, 3, 500 }, { 300, 3, 100 }, { 1, 3, 1 }, { 2900, 3, 1000 } }) do check("step " .. s[1], ns.Charts.Step(s[1], s[2]), s[3]) end
     check("30 days", by[cloth].money, 1900) check("known part only", by[cloth].profit, 520) check("unknown part", by[cloth].unknown, 10)
     -- Per item
     local mix = group("Mix", { LINEN, WOOL, SWORD })
