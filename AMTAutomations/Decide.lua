@@ -197,9 +197,10 @@ end
 -- Buy. listings: cheapest first, { unit, qty, own, auctionID, ... }
 -- have: what we own; purse: the most this purchase may cost (nil = no limit).
 -- partial(listing): can part of that auction be bought?
+-- bid(listing, n): what AMT bids for n of it (nil = the price each, rounded).
 -- Returns { qty, total, max, worst, listing (items only), reason } or nil, why.
 ---------------------------------------------------------------------------
-function Decide.Buy(r, id, m, have, purse, partial)
+function Decide.Buy(r, id, m, have, purse, partial, bid)
     local most, unknown = limit(r.max, id)
     if not most then return nil, unknown and "its maximum price isn't known yet" or "no maximum price set" end
     most = floor(most)
@@ -235,20 +236,24 @@ function Decide.Buy(r, id, m, have, purse, partial)
         for _, l in ipairs(m.listings) do
             if not l.own then
                 cheapest = cheapest or l.unit
-                -- What the bid comes to: AMT rounds the price each to whole copper.
+                -- Part of an auction costs the price each, rounded to whole copper.
                 local each = whole(l.unit)
                 if each > most then break end
-                local n = l.qty
-                if partial and partial(l) then n = min(n, need) end
+                local some = partial and partial(l)
+                local n = some and min(l.qty, need) or l.qty
                 if n > need then
                     tooMany = true
                 else
-                    local afford = purse and floor(purse / each) or n
-                    if afford < n and partial and partial(l) then n = afford end
-                    if n < 1 or n > afford then
+                    -- All of it costs its buyout, some copper more or less than that.
+                    local total = bid and bid(l, n) or each * n
+                    if some and (total > most * n or purse and total > purse) then
+                        n = min(n - 1, purse and floor(purse / each) or n)
+                        total = each * n
+                    end
+                    if n < 1 or purse and total > purse then
                         poor = true
-                    else
-                        return { qty = n, total = each * n, max = most, worst = each, listing = l,
+                    elseif total <= most * n then
+                        return { qty = n, total = total, max = most, worst = each, listing = l,
                             reason = "under your maximum of " .. money(most) }
                     end
                 end

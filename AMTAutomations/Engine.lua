@@ -282,7 +282,7 @@ local function partial(l) return Trade.BuysSingleItems(l) end
 local function decideBuy(self, w, ready)
     local rule = ruleFor(w.id, "buy")
     if not rule then return put(self, w, "buy", "buy", "skip", "no buy rule any more") end
-    local d, why = Decide.Buy(rule, w.id, w.m, haveAll(w.id), self:Purse(), partial)
+    local d, why = Decide.Buy(rule, w.id, w.m, haveAll(w.id), self:Purse(), partial, Trade.BidFor)
     local old = w.rows.buy
     if old and old.status == "fail" then return old end
     if not d and old and (old.bought or 0) > 0 then
@@ -680,8 +680,10 @@ function ACT.buy(self, row)
     end
     if Trade.buying then
         begin(self, row)
-        self.current.qty, self.current.total = d.qty, d.total
-        self.current.trade = Trade.buying
+        local b = Trade.buying
+        self.current.trade, self.current.qty, self.current.total = b, d.qty, d.total
+        -- What it did bid: AMT buys one if it only now learns the item can't stack.
+        if not row.w.m.commodity then self.current.qty, self.current.total = b.got or d.qty, b.total or d.total end
     end
 end
 

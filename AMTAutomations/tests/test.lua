@@ -410,6 +410,23 @@ test("buy", function()
     r.max = "" check("no max", D.Buy(r, LINEN, m, 0, nil), nil)
 end)
 
+test("buy: a whole stack costs its buyout", function()
+    local r = CopyTable(G.RULE.buy)
+    r.max, r.stock = "4s", 0
+    local function part(l) return l.qty > 1 end
+    local function bid(l, n) return n == l.qty and l.buyout or math.floor(l.unit + 0.5) * n end
+    local function buy(buyout, qty, purse)
+        return D.Buy(r, SWORD, { listings = { { unit = buyout / qty, qty = qty, buyout = buyout } } }, 0, purse, part, bid)
+    end
+    check("rounds down", buy(1000, 3).total, 1000) check("rounds up", buy(1001, 3).total, 1001)
+    check("just enough", buy(1000, 3, 1000).qty, 3) check("enough for the buyout", buy(1001, 3, 1001).qty, 3)
+    check("a copper short", buy(1000, 3, 999).qty, 2) check("its price", buy(1000, 3, 999).total, 666)
+    check("none", buy(1000, 3, 332), nil)
+    r.max = "333c" check("a copper over the maximum", buy(1000, 3).qty, 2)
+    r.max = "332c" check("over the maximum", buy(1000, 3), nil)
+    r.max, r.stock = "4s", 2 check("part of it", buy(1000, 3).total, 666)
+end)
+
 test("run: post", function()
     reset()
     group("Cloth", { LINEN }, { post = { keep = 4, per = 10 } })
@@ -572,6 +589,41 @@ test("run: buy items, by filter", function()
     play()
     check("two", calls("bid"), 2) check("paid", 1000000 - World.money, 5000)
     check("row qty", row("buy").qty, 2)
+end)
+
+test("run: buy a stack", function()
+    local POT = 1003
+    World.items[POT] = { id = POT, name = "Odd Potion", vendor = 5, single = true, stack = 20, class = "Consumable", sub = "Potion" }
+    reset() price(POT, 500)
+    group("Pots", { POT }, { buy = { max = "4s", stock = 3 } })
+    World.ah[POT] = { { id = 31, u = 1000 / 3, n = 3, stack = 1000 } }
+    E:Start() World.Wait(3)
+    check("shown", row("buy").total, 1000)
+    play()
+    local n, last = calls("bid")
+    check("one bid", n, 1) check("its buyout", last[3], 1000)
+    check("counted", E.spent, 1000000 - World.money) check("row", row("buy").paid, 1000)
+    -- The budget is a copper under the stack's price.
+    reset() price(POT, 500)
+    group("Pots", { POT }, { buy = { max = "4s", stock = 3 } })
+    ns.db.settings.budget = "9s 99c"
+    World.ah[POT] = { { id = 32, u = 1000 / 3, n = 3, stack = 1000 } }
+    play()
+    check("within the budget", 1000000 - World.money <= 999, true) check("budget counted", E.spent, 1000000 - World.money)
+    -- AMT learns on the press that it can't stack, and buys one.
+    reset() price(POT, 500)
+    group("Pots", { POT }, { buy = { max = "4s", stock = 3 } })
+    World.ah[POT] = { { id = 33, u = 300, n = 3 } }
+    local info = MR.ItemInfo
+    E:Start() World.Wait(3)
+    check("three wanted", row("buy").qty, 3)
+    MR.ItemInfo = function(id) local i = info(id) if id ~= POT or not i then return i end i = CopyTable(i) i.maxStack = 1 return i end
+    E:Go() World.Wait(1)
+    MR.ItemInfo = info
+    n, last = calls("bid")
+    check("bid for one", last and last[3], 300) check("one counted", E.spent, 300) check("one bought", row("buy").bought, 1)
+    E:Stop()
+    World.items[POT] = nil
 end)
 
 test("run: careful", function()

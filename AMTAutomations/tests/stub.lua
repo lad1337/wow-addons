@@ -156,7 +156,7 @@ function ItemLocation:CreateFromBagAndSlot(bag, slot) return { slot = slot, IsVa
 C_Item.GetItemID = function(loc) return World.bags[loc.slot] and World.bags[loc.slot].id end
 
 -- The auction house. World.ah[id] = { { u = price each, n = qty }, ... }: other
--- sellers. Ours are in World.owned.
+-- sellers. Ours are in World.owned. stack: its buyout is for the whole stack.
 local AH = {}
 C_AuctionHouse = AH
 local results = {}
@@ -175,7 +175,7 @@ function AH.SendSearchQuery(key)
     answer(function()
         if World.silent then return end
         local rows = {}
-        for _, l in ipairs(World.ah[id] or {}) do rows[#rows + 1] = { auctionID = l.id, unit = l.u, n = l.n, own = false, by = l.by } end
+        for _, l in ipairs(World.ah[id] or {}) do rows[#rows + 1] = { auctionID = l.id, unit = l.u, n = l.n, stack = l.stack, own = false, by = l.by } end
         for _, a in ipairs(World.owned) do if a.id == id then rows[#rows + 1] = { auctionID = a.auctionID, unit = a.u, n = a.n, own = true } end end
         if World.emptyOnce then rows, World.emptyOnce = {}, World.emptyOnce > 1 and World.emptyOnce - 1 or nil end
         table.sort(rows, function(a, b) return a.unit < b.unit end)
@@ -193,7 +193,7 @@ function AH.GetNumItemSearchResults(key) return #(results[key.itemID] or {}) end
 function AH.HasFullItemSearchResults() return true end
 function AH.GetItemSearchResultInfo(key, i)
     local r = results[key.itemID][i]
-    return { auctionID = r.auctionID, buyoutAmount = r.unit, quantity = r.n, containsOwnerItem = r.own, itemLink = link(key.itemID), owners = r.own and { "player" } or r.by or {} }
+    return { auctionID = r.auctionID, buyoutAmount = r.stack or r.unit, quantity = r.n, containsOwnerItem = r.own, itemLink = link(key.itemID), owners = r.own and { "player" } or r.by or {} }
 end
 function AH.QueryOwnedAuctions() answer(function() World.Event("OWNED_AUCTIONS_UPDATED") end) end
 function AH.GetNumOwnedAuctions() return #World.owned end
