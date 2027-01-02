@@ -165,6 +165,9 @@ MR:On("COMMODITY_SEARCH_RESULTS_UPDATED", function(id)
 end)
 local function onItem(key)
     if type(key) ~= "table" then return end
+    -- One version of random-suffix gear ("of the Bear"), as AMT's Sell tab looks
+    -- it up: the sellers of the other versions aren't gone.
+    if (plain(key.itemSuffix, "number") or 0) ~= 0 then return end
     read(key.itemID, AH.GetNumItemSearchResults, AH.GetItemSearchResultInfo, AH.HasFullItemSearchResults, key, "buyoutAmount")
 end
 MR:On("ITEM_SEARCH_RESULTS_UPDATED", onItem)

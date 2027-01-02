@@ -708,6 +708,10 @@ test("sellers", function()
     look()
     check("again", all.Copy.same, 2) check("gone now", all.Low.items[SWORD].n, 0)
     check("worst first", S:List()[1].name, "Copy")
+    -- One version of random-suffix gear ("of the Bear"): the others aren't gone.
+    World.ah[SWORD] = { { id = 72, u = 7000, n = 1, by = { "Bear" } } }
+    MR.Trade:Search(SWORD, function() end, { itemID = SWORD, itemSuffix = 589, itemLevel = 0 }) World.Wait(3)
+    check("still listed", all.Copy.items[SWORD].n, 4) check("still cheapest", S:Cheapest(SWORD), "Copy") check("one version isn't read", all.Bear, nil)
     World.ah[WOOL] = { { id = 71, u = 300, n = 4, by = { "Other" } } }
     MR.Trade:Search(WOOL, function() end) World.Wait(3)
     check("not something we sell", all.Other, nil)
